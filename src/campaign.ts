@@ -8,7 +8,7 @@ import { roles, troopClasses } from './unit-classes.ts'
 import type { TroopClass } from './unit-classes.ts'
 import { webCampaign } from './jo-game.ts'
 import type { CampaignData } from './jo-game.ts'
-import { TROOP_STEP, assignedTroops, assignmentLimit, drawSpoils, expeditionCampaign, prepareExpedition, spoils, troopBudget } from './expedition.ts'
+import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, drawSpoils, expeditionCampaign, prepareExpedition, spoils, troopBudget } from './expedition.ts'
 import type { Spoil, SpoilCounts } from './expedition.ts'
 
 export type CampaignGrowth = { level: number; xp: number }
@@ -51,6 +51,7 @@ export function settleClear(state: Campaign, data: CampaignData): Campaign {
 
 export type Campaign = {
   troopAssignments?: Record<string, number>
+  troopLosses?: number
   spoils?: SpoilCounts
   spoilChoices?: Spoil[]
   progression?: CampaignGrowth
@@ -124,12 +125,21 @@ export function requiredShipIds(state: Campaign, stage: Stage, data: CampaignDat
   })
 }
 
+function expeditionLineup(lineup: string[], captain: string | null) {
+  if (lineup.length <= EXPEDITION_FIELD_LIMIT) return lineup
+  return [...(captain ? [captain] : []), ...lineup.filter(id => id !== captain)].slice(0, EXPEDITION_FIELD_LIMIT)
+}
+
 function deploy(state: Campaign, stage: number, data: CampaignData): Campaign {
-  if (!state.captain || !state.lineup.includes(state.captain)) return state
+  const captain = state.captain
+  if (!captain || !state.lineup.includes(captain)) return state
   if (requiredShipIds(state, data.stages[stage - 1], data).length) return state
+  if (data.expedition) state = { ...state, lineup: expeditionLineup(state.lineup, state.captain) }
   const progression = state.progression ?? initialProgression
-  const battle = newBattle(data.stages[stage - 1], state.lineup, state.captain, data.expedition ? {} : state.equipment, data.officers,
-    state.troopClasses, data.source === 'jo' ? progression.level : undefined,
+  const lineup = data.expedition ? state.lineup.filter(id => assignedTroops(state, id) > 0) : state.lineup
+  if (!lineup.includes(captain)) return state
+  const battle = newBattle(data.stages[stage - 1], lineup, captain, data.expedition ? {} : state.equipment, data.officers,
+    data.expedition ? {} : state.troopClasses, data.source === 'jo' ? progression.level : undefined,
     data.source === 'jo' ? state.loadouts ?? {} : undefined)
   if (data.expedition) prepareExpedition(battle, data.stages[stage - 1], state)
   if (data.source === 'web' && battle.grid === 'hex') startInitiativeBattle(battle)
@@ -137,11 +147,12 @@ function deploy(state: Campaign, stage: number, data: CampaignData): Campaign {
 }
 
 function addToLineup(state: Campaign, id: string, data: CampaignData): Campaign {
-  if (state.lineup.includes(id) || state.lineup.length >= FIELD_LIMIT) return state
+  if (state.lineup.includes(id) || state.lineup.length >= (data.expedition ? EXPEDITION_FIELD_LIMIT : FIELD_LIMIT)) return state
   const lineup = [...state.lineup, id]
   if (!data.expedition) return { ...state, lineup }
-  const count = Math.min(assignedTroops(state, id), troopBudget(state).reserve)
-  if (count < TROOP_STEP) return state
+  const available = Math.min(assignedTroops(state, id) || TROOP_STEP, troopBudget(state).reserve)
+  const count = Math.floor(available / TROOP_STEP) * TROOP_STEP
+  if (count <= 0) return state
   return { ...state, lineup, troopAssignments: { ...state.troopAssignments, [id]: count } }
 }
 
@@ -152,13 +163,15 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
     case 'assignTroops': {
       if (!data.expedition || !state.lineup.includes(action.id)
         || !(state.phase === 'camp' || (state.phase === 'draft' && state.draftConfirmed))
-        || !Number.isInteger(action.count) || action.count % TROOP_STEP !== 0
-        || action.count < TROOP_STEP || action.count > assignmentLimit(state, action.id)) return state
+        || !Number.isInteger(action.count) || action.count <= 0 || action.count % TROOP_STEP !== 0) return state
+      const limit = assignmentLimit(state, action.id)
+      if (action.count > limit) return state
       return { ...state, troopAssignments: { ...state.troopAssignments, [action.id]: action.count } }
     }
     case 'confirmDraft':
       return state.phase === 'draft' && state.captain ? { ...state, draftConfirmed: true } : state
     case 'changeTroopClass':
+      if (data.expedition) return state
       if (state.phase !== 'camp' && !(state.phase === 'draft' && state.draftConfirmed)) return state
       if (!state.roster.includes(action.id) || action.troopClass === 'siege' || !Object.hasOwn(troopClasses, action.troopClass)) return state
       const current = resolveDeployment(officerById[action.id].role, data.officers[action.id]?.classId,
@@ -176,21 +189,21 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
     }
     case 'recommended':
       return state.phase === 'draft' && !state.draftConfirmed
-        ? { ...state, roster: [...recommendedIds], lineup: [...recommendedIds], captain: recommendedIds[0] }
+        ? { ...state, roster: [...recommendedIds], lineup: data.expedition ? recommendedIds.slice(0, EXPEDITION_FIELD_LIMIT) : [...recommendedIds], captain: recommendedIds[0] }
         : state
     case 'draft': {
       if (state.phase !== 'draft' || state.draftConfirmed || !starterIds.includes(action.id)) return state
       if (state.roster.includes(action.id)) {
         const roster = state.roster.filter((id) => id !== action.id)
-        return { ...state, roster, lineup: roster, captain: state.captain === action.id ? null : state.captain }
+        return { ...state, roster, lineup: data.expedition ? expeditionLineup(roster, state.captain === action.id ? null : state.captain) : roster, captain: state.captain === action.id ? null : state.captain }
       }
       const roster = [...state.roster, action.id]
-      return draftCost(roster) <= DRAFT_LIMIT ? { ...state, roster, lineup: roster } : state
+      return draftCost(roster) <= DRAFT_LIMIT ? { ...state, roster, lineup: data.expedition ? expeditionLineup(roster, state.captain) : roster } : state
     }
     case 'captain': {
       if (state.phase === 'draft' && state.draftConfirmed) return state
       if ((state.phase !== 'draft' && state.phase !== 'camp') || !state.roster.includes(action.id)) return state
-      if (!state.lineup.includes(action.id) && state.lineup.length === FIELD_LIMIT) return state
+      if (!state.lineup.includes(action.id) && state.lineup.length >= (data.expedition ? EXPEDITION_FIELD_LIMIT : FIELD_LIMIT)) return state
       const next = addToLineup(state, action.id, data)
       return next.lineup.includes(action.id) ? { ...next, captain: action.id } : state
     }
@@ -216,6 +229,18 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
     case 'collect': {
       if (state.phase !== 'battle' || state.battle?.result !== 'win' || action.rolls.length < 10) return state
       const { clearResult, ...settled } = settleClear(state, data)
+      if (data.expedition) {
+        const assignments = { ...state.troopAssignments }
+        let losses = state.troopLosses ?? 0
+        for (const unit of state.battle.units) {
+          if (unit.side !== 'ally' || unit.guest || !state.lineup.includes(unit.id)) continue
+          const survivors = Math.min(assignedTroops(state, unit.id), Math.max(0, unit.currentHP))
+          losses += assignedTroops(state, unit.id) - survivors
+          assignments[unit.id] = Math.floor(survivors / TROOP_STEP) * TROOP_STEP
+        }
+        settled.troopAssignments = assignments
+        settled.troopLosses = losses
+      }
       if (data.expedition && state.stage === STAGE_COUNT) {
         return { ...settled, phase: 'complete', battle: null, gold: state.gold + data.stages[state.stage - 1].reward }
       }
@@ -339,6 +364,25 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
           && save.inventory && save.equipment && save.offers
           && (save.phase !== 'battle' || save.battle?.units)) {
         if (source === 'expedition') {
+          save.lineup = expeditionLineup(save.lineup, save.captain)
+          if (save.phase === 'camp' && save.troopAssignments) {
+            for (const [id, count] of Object.entries(save.troopAssignments)) {
+              save.troopAssignments[id] = Math.floor(count / TROOP_STEP) * TROOP_STEP
+            }
+          }
+          if (save.battle) {
+            const stage = expeditionCampaign.stages[save.stage - 1]
+            const enemies = new Set(stage.enemies.map((_, index) => 'enemy-' + index))
+            save.battle.units = save.battle.units.filter(unit => unit.side === 'enemy'
+              ? enemies.has(unit.id) : unit.guest || save.lineup.includes(unit.id))
+            const activeId = save.battle.initiative?.order[save.battle.initiative.index]
+            if (activeId && !save.battle.units.some(unit => unit.id === activeId)) {
+              delete save.battle.initiative
+              resumeInitiativeBattle(save.battle)
+            }
+            for (const unit of save.battle.units) delete unit.troopClass
+          }
+          delete save.troopClasses
           if (save.battle) restoreExpeditionEnemies(save.battle, expeditionCampaign.stages[save.stage - 1])
           if (!save.troopAssignments) {
             save.troopAssignments = {}

@@ -5,7 +5,7 @@ import { isTerrain, terrains } from './data.ts'
 import type { Point, Terrain } from './data.ts'
 import { facingBetween, key } from './combat.ts'
 import type { BattleEvent, BattleHit, BattleImpact, Facing, Unit } from './combat.ts'
-import { expeditionTroopClasses, roles, troopClasses, troopClassFor } from './unit-classes.ts'
+import { expeditionTroopClasses, expeditionTroopFor, roles, troopClasses, troopClassFor } from './unit-classes.ts'
 import { JO_FIRE_TERRAIN, joTerrainId } from './jo-game.ts'
 import { boardGeometry, CELL_SIZE as TILE, hexStep, validCell, OUTSIDE_CELL } from './grid.ts'
 import type { BoardLayout } from './grid.ts'
@@ -15,7 +15,6 @@ import type { BattleElement } from './war-arts.ts'
 import { paintElementBurst, paintMarch, paintStrike } from './expedition-fx.ts'
 import { paintExpeditionLandscape } from './expedition-landscape.ts'
 import terrainAtlasUrl from './assets/expedition-terrain.jpg'
-import enemySheetUrl from './assets/expedition-enemies.png'
 
 const STEP_MS = 200
 const IMPACT_MS = 680
@@ -186,6 +185,8 @@ function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: Terrain, x: number
   g.lineStyle(1, 0x20271a, 0.5).strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1)
 }
 
+const expeditionModels = { infantry: 'pikeman', shield: 'shieldInfantry', cavalry: 'lightCavalry', ranged: 'crossbowman' } as const
+
 function drawUnit(g: Phaser.GameObjects.Graphics, unit: Unit, x: number, y: number, selected: boolean,
   fallback: ReturnType<typeof unitFormation> | undefined, facing: Facing, stride: number) {
   const base = unit.side === 'ally' ? 0x98c4cc : 0xe0856d
@@ -204,7 +205,15 @@ function drawUnit(g: Phaser.GameObjects.Graphics, unit: Unit, x: number, y: numb
     g.fillStyle(facing === 'up' ? dark : 0xd9a981, opacity).fillRect(26 + faceOffset, 15, 14, 10)
     g.fillStyle(dark, opacity).fillRect(23, 11, 19, 7)
     g.fillStyle(base, opacity).fillRect(26, 9, 13, 5)
-    if (roles[unit.role].sprite === 'guard') {
+    if (unit.role === 'lightCavalry' && unit.morale !== undefined) {
+      g.fillStyle(dark, opacity).fillEllipse(32, 41, 38, 17)
+      g.fillStyle(base, opacity).fillEllipse(47, 33, 12, 14)
+      g.fillStyle(dark, opacity).fillRect(22, 43, 5, 10).fillRect(41, 43, 5, 10)
+      g.fillStyle(0xe1d9c5, opacity).fillRect(45, 18, 3, 12)
+    } else if (unit.role === 'pikeman' && unit.morale !== undefined) {
+      g.fillStyle(0xa57a4e, opacity).fillRect(45, 13, 3, 32)
+      g.fillStyle(0xe1d9c5, opacity).fillTriangle(42, 15, 51, 15, 46, 5)
+    } else if (roles[unit.role].sprite === 'guard') {
       g.fillStyle(0x252720, opacity).fillRect(14, 29, 13, 16)
       g.fillStyle(base, opacity).fillRect(16, 30, 9, 11)
     } else if (roles[unit.role].sprite === 'bow') {
@@ -273,7 +282,6 @@ export default function BattleMap(props: MapProps) {
           preload(this: Phaser.Scene) {
             if (expedition) {
               this.load.image('expedition-terrain', terrainAtlasUrl)
-              if (isBattle) this.load.spritesheet('expedition-enemies', enemySheetUrl, { frameWidth: 192, frameHeight: 192 })
             }
             if (import.meta.env.DEV) this.load.image(FIRE_TERRAIN_TEXTURE, '/jo-game/fire-terrain.bmp')
           },
@@ -568,7 +576,7 @@ export default function BattleMap(props: MapProps) {
                 const step = pose?.step ?? 0
                 const x = position.x - TILE / 2
                 const y = position.y - TILE / 2
-                const graphicsPack = sprites.current
+                const graphicsPack = expedition ? undefined : sprites.current
                 const kind = unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
                 if (march?.unit === unit.id) {
                   paintMarch(hitGraphics, march.start, march.end, march.progress, map[march.cell.y][march.cell.x], kind === 'cavalry')
@@ -582,22 +590,9 @@ export default function BattleMap(props: MapProps) {
                 const textureKey = combatFrame && poseType !== 'units' ? `${spriteKey}-${poseType}` : spriteKey
                 const frame = combatFrame ?? graphicsPack?.units[spriteKey]
                 const enemyOfficer = expedition && unit.side === 'enemy' && unit.enemyKind === 'officer'
-                const formation = unitFormation(enemyOfficer ? 0 : unit.currentHP)
-                drawUnit(graphics, unit, x, y - 2, unit.id === selected, frame || enemyOfficer ? undefined : formation, facing, [0, 2, 0, -2][step])
+                const formation = unitFormation(unit.currentHP, expedition)
+                drawUnit(graphics, expedition ? { ...unit, role: expeditionModels[expeditionTroopFor(unit.role)] } : unit, x, y - 2, unit.id === selected, frame ? undefined : formation, facing, [0, 2, 0, -2][step])
                 if (enemyOfficer) {
-                  const frameIndex = kind === 'cavalry' ? 1 : kind === 'ranged' ? 2 : 0
-                  let officer = unitImages.get(unit.id)
-                  if (!officer) {
-                    officer = this.add.image(0, 0, 'expedition-enemies', frameIndex).setOrigin(.5, .98).setDepth(.2)
-                    unitImages.set(unit.id, officer)
-                  }
-                  const lunge = attacking && time <= HIT_MS ? Math.sin(Math.PI * time / HIT_MS) * (kind === 'cavalry' ? 8 : 4) : 0
-                  const recoil = receiving && !receiving.blocked ? 3 * Math.sin(Math.max(0, time - HIT_MS) / 35) * Math.exp(-Math.max(0, time - HIT_MS) / 100) : 0
-                  const walk = march?.unit === unit.id ? Math.abs(Math.sin(march.progress * Math.PI * 2)) : 0
-                  const facingRight = facing === 'right' || (facing === 'down' && march?.unit === unit.id && march.end.x > march.start.x)
-                  officer.setFrame(frameIndex).setFlipX(facingRight)
-                    .setDisplaySize(51, 51).setPosition(position.x + (facingRight ? lunge : -lunge) + recoil, y + 44 - walk * 2)
-                    .setAlpha(unit.done && !attacking ? .8 : 1).setVisible(true)
                   let name = resultLabels.get(unit.id + ':name')
                   if (!name) {
                     name = this.add.text(0, 0, unit.name, { fontFamily: '"Malgun Gothic", sans-serif', fontSize: '10px',
@@ -675,7 +670,7 @@ export default function BattleMap(props: MapProps) {
                   labels.set(unit.id, label)
                 }
                 const color = unit.id === selected ? '#ffe1a0' : unit.side === 'ally' ? '#d2f4ff' : '#ffc7b8'
-                const className = kind ? (expedition ? expeditionTroopClasses : troopClasses)[kind] : '분류 보류'
+                const className = kind ? (expedition ? expeditionTroopClasses[expeditionTroopFor(unit.role)] : troopClasses[kind]) : '분류 보류'
                 label.hp.setText(String(unit.currentHP)).setPosition(x + TILE - 3, y + 55).setColor(color).setVisible(true)
                 label.className.setText(className).setScale(1)
                   .setPosition(x + 3, y + 55).setColor(color).setVisible(true)

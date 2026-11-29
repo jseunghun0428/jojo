@@ -52,7 +52,13 @@ export const troopClasses = {
 } as const
 
 export type TroopClass = keyof typeof troopClasses
-export const expeditionTroopClasses = { ...troopClasses, ranged: '노병' } as const
+export const expeditionTroopClasses = { ...troopClasses, infantry: '창병', shield: '방패병', ranged: '노병' } as const
+
+export function expeditionTroopFor(role: Role): 'infantry' | 'shield' | 'cavalry' | 'ranged' {
+  if (role === 'shieldInfantry' || role === 'heavyInfantry') return 'shield'
+  const kind = troopClassFor(role)
+  return kind === 'cavalry' || kind === 'ranged' ? kind : 'infantry'
+}
 
 export const troopSpecialtyNames = { infantry: '보장', cavalry: '기장', ranged: '궁장', siege: '조기' } as const
 export type TroopSpecialties = Partial<Record<TroopClass, 1 | 2 | 3>>

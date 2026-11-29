@@ -2,8 +2,10 @@ import type { CampaignData } from './jo-game.ts'
 import type { Stage } from './data.ts'
 import { roleFor } from './unit-classes.ts'
 import type { Battle } from './combat.ts'
-import { FIELD_LIMIT, OFFICER_TROOPS } from './data.ts'
+import { OFFICER_TROOPS } from './data.ts'
 import type { Campaign } from './campaign.ts'
+
+export const EXPEDITION_FIELD_LIMIT = 5
 
 export const chapters = [
   { name: '황건의 난', seal: '黃', stages: ['탁현 봉기', '유주 가도', '청주 황야', '광양 매복', '영천 화공', '완성 외곽', '남양 병영', '하곡 추격', '곡양 포위', '광종 결전'], chief: '장각' },
@@ -101,7 +103,7 @@ export const expeditionCampaign: CampaignData = {
     const landscape = landscapesPerChapter[chapterIndex][index]
     const officers = enemyOfficers[name]
     const chief = index === 4 || index === 9 ? officers[0] : undefined
-    const enemies = officers.map((officer, slot) => {
+    const enemies = officers.slice(0, EXPEDITION_FIELD_LIMIT).map((officer, slot) => {
       const [x, row] = positions[slot]
       return { x, y: (row + index) % 8, role: roleFor(officer), name: officer, enemyKind: 'officer' as const }
     })
@@ -130,7 +132,9 @@ export const DEFAULT_ASSIGNMENT = 4000
 export const assignedTroops = (state: Campaign, id: string) => state.troopAssignments?.[id] ?? DEFAULT_ASSIGNMENT
 
 export function troopBudget(state: Campaign) {
-  const total = Math.min(FIELD_LIMIT, state.roster.length) * DEFAULT_ASSIGNMENT + (state.spoils?.levy ?? 0) * TROOP_STEP
+  const initial = Math.min(EXPEDITION_FIELD_LIMIT, state.roster.length) * DEFAULT_ASSIGNMENT
+  const recruits = (state.spoils?.levy ?? 0) * TROOP_STEP
+  const total = Math.max(0, Math.min(EXPEDITION_FIELD_LIMIT * OFFICER_TROOPS, initial + recruits - (state.troopLosses ?? 0)))
   const assigned = state.lineup.reduce((sum, id) => sum + assignedTroops(state, id), 0)
   return { total, assigned, reserve: total - assigned }
 }
@@ -143,13 +147,19 @@ export function prepareExpedition(battle: Battle, stage: Stage, state: Campaign)
   const counts = state.spoils ?? {}
   const chief = stage.expedition?.chief
   battle.objectives = chief ? [chief] : undefined
+  const enemyCount = stage.enemies.length
+  const enemyTotal = Math.min(enemyCount * OFFICER_TROOPS, 10500 + (stage.number - 1) * 700)
+  const chiefExtra = chief && enemyCount > 1 ? 1000 : 0
+  const distributed = enemyTotal - chiefExtra
+  let enemyIndex = 0
   for (const unit of battle.units) {
     const ally = unit.side === 'ally'
     unit.morale = ally ? Math.min(100, 40 + (counts.drum ?? 0) * 10) : 40
     unit.fieldAttack = ally ? (counts.blade ?? 0) * 4 : stage.tier * 4
     unit.fieldDefense = ally ? (counts.armor ?? 0) * 4 : stage.tier * 3
     const max = ally ? assignedTroops(state, unit.id)
-      : 1400 + stage.number * 42 + (unit.name === chief ? 1600 + stage.tier * 400 : 0)
-    unit.hp = unit.currentHP = max
+      : Math.floor(distributed / enemyCount) + Number(enemyIndex++ < distributed % enemyCount)
+        + (unit.name === chief ? chiefExtra : 0)
+    unit.hp = unit.currentHP = Math.min(OFFICER_TROOPS, max)
   }
 }

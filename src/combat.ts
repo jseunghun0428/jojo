@@ -1,6 +1,6 @@
 import { deploymentArts, navalLessons, resolveDeployment, ships, siegeEquipment, structureStats } from './deployments.ts'
 import type { Loadout } from './deployments.ts'
-import { roles, troopClassFor } from './unit-classes.ts'
+import { expeditionTroopFor, roles, troopClassFor } from './unit-classes.ts'
 import type { Role, TroopClass } from './unit-classes.ts'
 import { HEIGHT, OFFICER_TROOPS, SALVE_HEAL, SOLDIER_TROOPS, TROOP_SCALE, WIDTH, enemyKindFor, isTerrain, officerById, stageDeployment, stageGuests, terrains, treasureById } from './data.ts'
 import type { ItemId, Point, Stage, StageBoard, StageUnit, Stats } from './data.ts'
@@ -347,8 +347,11 @@ const standardTroopRole = { infantry: 'lightInfantry', cavalry: 'lightCavalry', 
 export function physicalStats(unit: Unit) {
   const [, , leadership] = battleAttributes(unit)
   const troop = unit.afloat ? 'ranged' : unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
-  const role = troop && troop !== 'siege' && troop !== troopClassFor(unit.role) ? standardTroopRole[troop] : unit.role
-  const command = Math.floor(unit.currentHP * leadership / SOLDIER_TROOPS)
+  const role = unit.morale !== undefined && !unit.afloat && (expeditionTroopFor(unit.role) === 'infantry' || expeditionTroopFor(unit.role) === 'shield')
+    ? 'lightInfantry' : troop && troop !== 'siege' && troop !== troopClassFor(unit.role) ? standardTroopRole[troop] : unit.role
+  // Expedition battles use larger troop assignments; keep troop losses from dominating both stats.
+  const commandDivisor = unit.morale === undefined ? SOLDIER_TROOPS : OFFICER_TROOPS * 2
+  const command = Math.floor(unit.currentHP * leadership / commandDivisor)
   return {
     attack: command + roles[role].attack + (unit.fieldAttack ?? 0),
     defense: command + roles[role].defense + (unit.fieldDefense ?? 0),
@@ -391,7 +394,7 @@ export function forecastAttack(battle: Battle, attacker: Unit, target: Unit, kin
   // Apply the counter reduction in combat units before converting to troop losses.
   const scale = attacker.morale === undefined ? TROOP_SCALE : TROOP_SCALE * 3
   const physical = (kind === 'counter' ? Math.max(1, Math.floor(base * 0.75)) : base) * scale
-  const damage = artPercent === undefined ? physical : troopArtDamage(physical, attacker, target, artPercent)
+  const damage = artPercent === undefined ? expeditionAdvantageDamage(physical, attacker, target) : troopArtDamage(physical, attacker, target, artPercent)
   return {
     hit: 100,
     damage,
@@ -407,13 +410,21 @@ type ImpactArt = { name: string; percent?: number; direct?: number; element?: Ba
 
 const troopAdvantage = { cavalry: 'ranged', ranged: 'infantry', infantry: 'cavalry' } as const
 
+const expeditionAdvantage = { cavalry: 'shield', shield: 'ranged', ranged: 'infantry', infantry: 'cavalry' } as const
+
+function expeditionAdvantageDamage(damage: number, source: Unit, target: Unit) {
+  return source.morale !== undefined && target.morale !== undefined && !source.afloat && !target.afloat
+    && expeditionAdvantage[expeditionTroopFor(source.role)] === expeditionTroopFor(target.role)
+    ? Math.floor(damage * 120 / 100) : damage
+}
+
 export function troopArtDamage(normalDamage: number, source: Unit, target: Unit, percent: number) {
   const sourceTroop = source.troopClass ?? troopClassFor(source.role, source.jo?.classId)
   const targetTroop = target.troopClass ?? troopClassFor(target.role, target.jo?.classId)
-  const base = sourceTroop && sourceTroop !== 'siege' && troopAdvantage[sourceTroop] === targetTroop
+  const base = source.morale !== undefined ? normalDamage : sourceTroop && sourceTroop !== 'siege' && troopAdvantage[sourceTroop] === targetTroop
     ? Math.floor(normalDamage * 120 / 100) : normalDamage
   const forceBonus = Math.max(0, battleAttributes(source)[0] - battleAttributes(target)[0])
-  return Math.floor(base * percent * (100 + forceBonus) / 10000)
+  return expeditionAdvantageDamage(Math.floor(base * percent * (100 + forceBonus) / 10000), source, target)
 }
 
 function resolveImpact(battle: Battle, source: Unit, recipient: Unit, kind: BattleHit['kind'], roll: () => number, art?: ImpactArt): BattleHit {
@@ -596,7 +607,7 @@ export function strategyPreviews(battle: Battle, unit: Unit, id: WarArtId, targe
     const difference = intelligence - battleAttributes(foe)[1]
     const base = 20 + (intelligence - 70) * 0.25
     const directDamage = Math.max(1, Math.floor(base * art.damage[learned.level - 1] * (100 + Math.min(40, Math.max(0, difference))) / 10000))
-    const damage = directDamage * TROOP_SCALE * (unit.morale === undefined ? 1 : 3)
+    const damage = expeditionAdvantageDamage(directDamage * TROOP_SCALE * (unit.morale === undefined ? 1 : 3), unit, foe)
     const confusion = id === 'intercept' && damage < foe.currentHP ? Math.min(75, Math.max(25, 50 + difference)) : undefined
     return [{ foe, damage, confusion }]
   })
@@ -673,7 +684,7 @@ export function deploymentPreviews(battle: Battle, unit: Unit, id: WarArtId, poi
     ? Math.min(art.troops.max, Math.floor(unit.currentHP / 100) * art.troops.perHundred) : 0)
   return foes.filter(valid).map((foe) => {
     const defense = art.target === 'structure' ? structureStats.defense : physicalStats(foe).defense + equippedBonus(foe, 'defense')
-    const damage = Math.floor(basicPhysicalDamage(attack, defense) * TROOP_SCALE * percent / 100)
+    const damage = expeditionAdvantageDamage(Math.floor(basicPhysicalDamage(attack, defense) * TROOP_SCALE * percent / 100), unit, foe)
     const pin = 'pin' in art ? Math.min(art.pin[2], Math.max(art.pin[1],
       art.pin[0] + battleAttributes(unit)[1] - battleAttributes(foe)[1])) : undefined
     return { foe, damage, pin }

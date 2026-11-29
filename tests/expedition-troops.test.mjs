@@ -87,3 +87,19 @@ test('old expedition saves migrate inventory, shop, pending rewards and injured 
   saveCampaign(assigned, 'expedition')
   assert.deepEqual(loadCampaign('expedition'), JSON.parse(JSON.stringify(assigned)))
 })
+
+test('expedition carries full thousands forward and returns only leftover survivors to reserves', () => {
+  let state = reduce(lobby(), { type: 'deploy' })
+  const [captain, second] = state.lineup
+  state.battle.units.find(unit => unit.id === captain).currentHP = 1901
+  state.battle.units.find(unit => unit.id === second).currentHP = 0
+  state.battle.result = 'win'
+  state = reduce(state, { type: 'collect', rolls: Array(13).fill(0) })
+  assert.equal(assignedTroops(state, captain), 1000)
+  assert.equal(assignedTroops(state, second), 0)
+  assert.equal(troopBudget(state).reserve, 901)
+  state = reduce(state, { type: 'claimSpoil', id: state.spoilChoices.find(id => id !== 'levy') })
+  state = reduce(state, { type: 'deploy' })
+  assert.equal(state.battle.units.find(unit => unit.id === captain).currentHP, 1000)
+  assert.equal(state.battle.units.some(unit => unit.id === second), false)
+})

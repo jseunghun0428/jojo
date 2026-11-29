@@ -10,7 +10,7 @@ import { officerStatLabels } from './officer-attributes.ts'
 import { fieldLimitFor, joTerrainId, webCampaign } from './jo-game.ts'
 import type { CampaignData, JoProfile } from './jo-game.ts'
 import { createWebHexCampaign } from './hex-stages.ts'
-import { expeditionTroopClasses, roles, troopClasses, troopClassFor, troopSpecialtyNames } from './unit-classes.ts'
+import { expeditionTroopClasses, expeditionTroopFor, roles, troopClasses, troopClassFor, troopSpecialtyNames } from './unit-classes.ts'
 import type { Role, TroopClass } from './unit-classes.ts'
 import { campaignReducer, draftCost, initialProgression, loadCampaign, requiredShipIds, saveCampaign, settleClear } from './campaign.ts'
 import type { Action, Campaign } from './campaign.ts'
@@ -24,16 +24,17 @@ import { campaignWithStages, loadStageCatalog, loadStageSources } from './stage-
 import type { StageEntry } from './stage-library.ts'
 import type { ItemId, Point } from './data.ts'
 import { ExpeditionTitle } from './ExpeditionTitle.tsx'
-import { TROOP_STEP, assignedTroops, assignmentLimit, expeditionCampaign, spoils, troopBudget } from './expedition.ts'
+import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, expeditionCampaign, spoils, troopBudget } from './expedition.ts'
 import type { Spoil } from './expedition.ts'
 import { linkedAlly } from './combat.ts'
 
 type ScreenProps = { state: Campaign; dispatch: Dispatch<Action>; data: CampaignData }
-const TroopLabels = createContext<Readonly<Record<TroopClass, string>>>(troopClasses)
+type TroopFilterValue = TroopClass | "shield" | ""
+const TroopLabels = createContext<Readonly<Record<string, string>>>(troopClasses)
 function ClassLabel({ role, jo, troopClass }: { role: Role; jo?: JoProfile; troopClass?: TroopClass }) {
   const kind = troopClass ?? troopClassFor(role, jo?.classId)
   const labels = useContext(TroopLabels)
-  return <>{kind ? labels[kind] : '분류 보류'}</>
+  return <>{labels === expeditionTroopClasses ? labels[expeditionTroopFor(role)] : kind ? labels[kind] : '분류 보류'}</>
 }
 const itemIds = Object.keys(items) as ItemId[]
 const stageNumber = (stage: number) => String(stage).padStart(2, '0')
@@ -53,16 +54,16 @@ function OfficerAttributes({ attributes }: { attributes: readonly number[] }) {
   </small>
 }
 
-function TroopFilter({ value, onChange, landOnly }: { value: TroopClass | ''; onChange: (value: TroopClass | '') => void; landOnly?: boolean }) {
+function TroopFilter({ value, onChange, landOnly }: { value: TroopFilterValue; onChange: (value: TroopFilterValue) => void; landOnly?: boolean }) {
   const labels = useContext(TroopLabels)
-  return <select aria-label="병종 필터" value={value} onChange={(event) => onChange(event.target.value as TroopClass | '')}>
+  return <select aria-label="병종 필터" value={value} onChange={(event) => onChange(event.target.value as TroopFilterValue)}>
     <option value="">전체 병종</option>
-    {Object.entries(labels).filter(([id]) => !landOnly || id !== 'siege').map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+    {Object.entries(labels).filter(([id]) => id !== 'siege' || (!landOnly && labels !== expeditionTroopClasses)).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
   </select>
 }
 
 function Draft({ state, dispatch, data }: ScreenProps) {
-  const [troopFilter, setTroopFilter] = useState<TroopClass | ''>('')
+  const [troopFilter, setTroopFilter] = useState<TroopFilterValue>('')
   const cost = draftCost(state.roster)
   return <section className="panel draft-panel">
       <div className="panel-heading">
@@ -71,7 +72,7 @@ function Draft({ state, dispatch, data }: ScreenProps) {
       </div>
       <TroopFilter value={troopFilter} onChange={setTroopFilter} landOnly={data.source === 'jo'} />
       <div className="draft-grid">
-        {starterIds.filter((id) => !troopFilter || (data.source === 'jo' ? resolveDeployment(officerById[id].role, data.officers[id]?.classId, state.troopClasses?.[id]).troopClass
+        {starterIds.filter((id) => !troopFilter || (data.expedition ? expeditionTroopFor(officerById[id].role) : data.source === 'jo' ? resolveDeployment(officerById[id].role, data.officers[id]?.classId, state.troopClasses?.[id]).troopClass
           : troopClassFor(officerById[id].role, data.officers[id]?.classId)) === troopFilter).map((id) => {
           const officer = officerById[id]
           const active = state.roster.includes(id)
@@ -98,6 +99,7 @@ function Draft({ state, dispatch, data }: ScreenProps) {
 
 function TroopClassSelect({ id, state, dispatch, data }: ScreenProps & { id: string }) {
   const officer = officerById[id]
+  if (data.expedition) return <small>고정 병종 · {expeditionTroopClasses[expeditionTroopFor(officer.role)]}</small>
   const deployment = resolveDeployment(officer.role, data.officers[id]?.classId, state.troopClasses?.[id], state.loadouts?.[id])
   const selected = data.source === 'jo' ? deployment.troopClass : state.troopClasses?.[id] ?? troopClassFor(officer.role, data.officers[id]?.classId)
   const loadout = deployment.loadout ?? {}
@@ -105,7 +107,7 @@ function TroopClassSelect({ id, state, dispatch, data }: ScreenProps & { id: str
   return <><select aria-label={`${officer.name} 병종 변경`} value={selected} onChange={(event) =>
     dispatch({ type: 'changeTroopClass', id, troopClass: event.target.value as TroopClass })}>
     {selected === 'siege' && <option value="siege" disabled>{troopClasses.siege}</option>}
-    {Object.entries(data.expedition ? expeditionTroopClasses : troopClasses).filter(([value]) => value !== 'siege')
+    {Object.entries(troopClasses).filter(([value]) => value !== 'siege')
       .map(([value, name]) => <option key={value} value={value}>{name}</option>)}
   </select>
     {officer.specialties ? <div>
@@ -134,11 +136,14 @@ function TroopClassSelect({ id, state, dispatch, data }: ScreenProps & { id: str
 
 function TroopAssignment({ id, state, dispatch }: Pick<ScreenProps, 'state' | 'dispatch'> & { id: string }) {
   const limit = assignmentLimit(state, id)
+  const current = assignedTroops(state, id)
+  const choices = new Set(Array.from({ length: Math.floor(limit / TROOP_STEP) }, (_, index) => (index + 1) * TROOP_STEP))
+  choices.add(current)
   return <label className="troop-assignment">배치 병력
     <select aria-label={officerById[id].name + ' 배치 병력'} value={assignedTroops(state, id)}
       onChange={event => dispatch({ type: 'assignTroops', id, count: Number(event.target.value) })}>
-      {Array.from({ length: limit / TROOP_STEP }, (_, index) => (index + 1) * TROOP_STEP).map(count =>
-        <option key={count} value={count}>{count.toLocaleString('ko-KR')}명</option>)}
+      {[...choices].sort((a, b) => a - b).map(count =>
+        <option key={count} value={count} disabled={count === 0}>{count.toLocaleString('ko-KR')}명</option>)}
     </select>
   </label>
 }
@@ -535,8 +540,10 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
 }
 
 function Camp({ state, dispatch, data }: ScreenProps) {
-  const [troopFilter, setTroopFilter] = useState<TroopClass | ''>('')
-  const matchesTroop = (id: string) => !troopFilter || troopClassFor(officerById[id].role, data.officers[id]?.classId) === troopFilter
+  const [troopFilter, setTroopFilter] = useState<TroopFilterValue>('')
+  const fieldLimit = data.expedition ? EXPEDITION_FIELD_LIMIT : FIELD_LIMIT
+  const matchesTroop = (id: string) => !troopFilter || (data.expedition
+    ? expeditionTroopFor(officerById[id].role) : troopClassFor(officerById[id].role, data.officers[id]?.classId)) === troopFilter
   const [tab, setTab] = useState<'shop' | 'lineup'>(data.expedition ? 'lineup' : 'shop')
   const firstBattle = state.phase === 'draft'
   const atEnd = !firstBattle && state.stage === STAGE_COUNT
@@ -566,7 +573,7 @@ function Camp({ state, dispatch, data }: ScreenProps) {
     {firstBattle ? <FirstBattleLobby {...{ state, dispatch, data }} /> : <>
     <div className="camp-tabs" role="group" aria-label="야영지 메뉴">
       <button aria-pressed={tab === 'shop'} onClick={() => setTab('shop')}>{data.expedition ? '장수 영입' : '대기 상점'}</button>
-      <button aria-pressed={tab === 'lineup'} onClick={() => setTab('lineup')}>출전 편성 · {state.lineup.length}/{FIELD_LIMIT}</button>
+      <button aria-pressed={tab === 'lineup'} onClick={() => setTab('lineup')}>출전 편성 · {state.lineup.length}/{fieldLimit}</button>
     </div>
     <TroopFilter value={troopFilter} onChange={setTroopFilter} landOnly={data.source === 'jo'} />
     {tab === 'shop' ? <div className={data.expedition ? 'recruit-shop' : 'shop-grid'}>
@@ -603,12 +610,12 @@ function Camp({ state, dispatch, data }: ScreenProps) {
         <p className="muted">회복 아이템은 전투 중 장수의 행동으로 사용합니다.</p>
       </section></>}
     </div> : <section className="lineup-panel">
-      <p className="muted">보유 {state.roster.length}명 · 최대 {FIELD_LIMIT}명 출전 · 총대장 필수 출전</p>
+      <p className="muted">보유 {state.roster.length}명 · 최대 {fieldLimit}명 출전 · 총대장 필수 출전</p>
       {state.roster.filter(matchesTroop).map((id) => {
         const officer = officerById[id]
         const captain = state.captain === id
         const deployed = state.lineup.includes(id)
-        const cannotJoin = !deployed && (state.lineup.length >= FIELD_LIMIT || (troops !== null && troops.reserve < TROOP_STEP))
+        const cannotJoin = !deployed && (state.lineup.length >= fieldLimit || (troops !== null && troops.reserve < TROOP_STEP))
         const available = state.treasures.filter((treasure) => state.equipment[id] === treasure || !Object.values(state.equipment).includes(treasure))
         return <div className="lineup-row" key={id}>
           <div className="unit-header"><RoleIcon role={officer.role} name={officer.name} /><div><strong>{officer.name}</strong><small><ClassLabel role={officer.role} jo={data.officers[id]} troopClass={data.source === 'jo' ? resolveDeployment(officer.role, data.officers[id]?.classId, state.troopClasses?.[id]).troopClass : state.troopClasses?.[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} /></div></div>
