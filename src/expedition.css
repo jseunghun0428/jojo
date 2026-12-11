@@ -52,3 +52,12 @@
 .troop-assignment { display:flex; align-items:center; gap:8px; margin:5px 0; color:#d1c7ad; font-size:.84rem; }
 .recruit-shop { margin-top:16px; }
 @media(max-width:760px){.chapter-track{grid-template-columns:repeat(2,minmax(0,1fr))}.chapter-card:last-child{grid-column:1/-1}.expedition-nav{gap:8px;flex-wrap:wrap;padding-top:10px}.expedition-nav nav{order:3;width:100%;justify-content:space-between;min-height:38px}.expedition-brand{font-size:20px}.expedition-hero{background-position:62% center}.stage-index li{grid-template-columns:26px 1fr 1fr}.stage-index small{grid-column:2/-1;text-align:left}.spoil-options{grid-template-columns:1fr}}
+.ability-editor { min-width: 0; margin: .7rem 0; }
+.ability-editor summary { cursor: pointer; font-weight: 600; }
+.ability-editor p, .ability-editor label { display: grid; gap: .35rem; margin: .7rem 0; }
+.ability-editor small { display: block; white-space: normal; line-height: 1.6; }
+.ability-editor fieldset { min-width: 0; border: 1px solid currentColor; padding: .7rem; margin: .7rem 0; }
+.ability-editor select { width: 100%; min-width: 0; max-width: 100%; }
+.lineup-row > .ability-editor { grid-column: 1 / -1; width: 100%; }
+.ability-status { display: grid; gap: .3rem; margin-top: .6rem; }
+.ability-status p { margin: 0; font-size: .85rem; line-height: 1.5; }

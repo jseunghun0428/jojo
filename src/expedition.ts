@@ -4,6 +4,7 @@ import { roleFor } from './unit-classes.ts'
 import type { Battle } from './combat.ts'
 import { OFFICER_TROOPS } from './data.ts'
 import type { Campaign } from './campaign.ts'
+import { prepareSevenUnit } from './seven-combat.ts'
 
 export const EXPEDITION_FIELD_LIMIT = 5
 
@@ -116,6 +117,7 @@ export const spoils = {
   blade: { name: '공격 훈련', description: '아군의 공격력이 4 증가합니다.' },
   armor: { name: '방어 훈련', description: '아군의 방어력이 4 증가합니다.' },
   levy: { name: '모병', description: '배치할 수 있는 예비 병력을 1,000명 늘립니다.' },
+  capacity: { name: '최대 병력 증가', description: '모든 장수의 배치 상한을 100명 늘립니다. 실제 병력은 예비 병력에서 배치해야 합니다.' },
   drum: { name: '사기 진작', description: '첫 전의가 10 증가합니다. 최대 전의는 100입니다.' },
   pay: { name: '군자금', description: '즉시 150금을 받습니다.' },
 } as const
@@ -127,20 +129,23 @@ export function drawSpoils(rolls: number[]): Spoil[] {
   return rolls.slice(0, 3).map(roll => pool.splice(Math.min(pool.length - 1, Math.floor(roll * pool.length)), 1)[0])
 }
 
-export const TROOP_STEP = 1000
-export const DEFAULT_ASSIGNMENT = 4000
+export const TROOP_STEP = 100
+export const DEFAULT_ASSIGNMENT = 1000
+export const RECRUIT_TROOPS = 1000
 export const assignedTroops = (state: Campaign, id: string) => state.troopAssignments?.[id] ?? DEFAULT_ASSIGNMENT
+export const troopCapacity = (state: Campaign) => Math.min(OFFICER_TROOPS,
+  (state.troopCapacityBase ?? DEFAULT_ASSIGNMENT) + (state.spoils?.capacity ?? 0) * TROOP_STEP)
 
 export function troopBudget(state: Campaign) {
-  const initial = Math.min(EXPEDITION_FIELD_LIMIT, state.roster.length) * DEFAULT_ASSIGNMENT
-  const recruits = (state.spoils?.levy ?? 0) * TROOP_STEP
+  const initial = state.initialTroops ?? Math.min(EXPEDITION_FIELD_LIMIT, state.roster.length) * DEFAULT_ASSIGNMENT
+  const recruits = (state.spoils?.levy ?? 0) * RECRUIT_TROOPS
   const total = Math.max(0, Math.min(EXPEDITION_FIELD_LIMIT * OFFICER_TROOPS, initial + recruits - (state.troopLosses ?? 0)))
   const assigned = state.lineup.reduce((sum, id) => sum + assignedTroops(state, id), 0)
   return { total, assigned, reserve: total - assigned }
 }
 
 export function assignmentLimit(state: Campaign, id: string) {
-  return Math.min(OFFICER_TROOPS, assignedTroops(state, id) + troopBudget(state).reserve)
+  return Math.min(troopCapacity(state), assignedTroops(state, id) + troopBudget(state).reserve)
 }
 
 export function prepareExpedition(battle: Battle, stage: Stage, state: Campaign) {
@@ -161,5 +166,6 @@ export function prepareExpedition(battle: Battle, stage: Stage, state: Campaign)
       : Math.floor(distributed / enemyCount) + Number(enemyIndex++ < distributed % enemyCount)
         + (unit.name === chief ? chiefExtra : 0)
     unit.hp = unit.currentHP = Math.min(OFFICER_TROOPS, max)
+    prepareSevenUnit(unit, ally ? state.abilityLoadouts?.[unit.id] : undefined)
   }
 }

@@ -1,0 +1,481 @@
+import type { Battle, Unit } from './combat.ts'
+import { basicPhysicalDamage, battleAttributes, movementCost, movementLimit, movementPath, reachable, unitAt } from './combat.ts'
+import { gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
+import type { Point } from './data.ts'
+import { makeSevenState, passiveRules, sevenArts, sevenClasses, sevenOfficers, sevenRoleFor } from './seven-abilities.ts'
+import type { SevenArt, SevenEffectKind, SevenLoadout } from './seven-abilities.ts'
+
+const distance = (battle: Battle, a: Point, b: Point) => gridDistance(a, b, battle.grid)
+const adjacent = (battle: Battle, unit: Unit, same = true) => battle.units.filter(u => u !== unit && u.currentHP > 0 && (u.side === unit.side) === same && distance(battle, unit, u) === 1)
+const rule = (unit: Unit) => unit.seven ? sevenOfficers[unit.name]?.trait.rule : undefined
+const has = (unit: Unit, id: string) => !!unit.seven?.loadout.traits.includes(id)
+const tile = (battle: Battle, point: Point) => battle.map[point.y]?.[point.x] ?? ''
+const forest = (battle: Battle, point: Point) => ['f', 'p', 'M', 'm'].includes(tile(battle, point))
+const water = (battle: Battle, point: Point) => ['w', 'r', 'j', 'b', 'e', 'l'].includes(tile(battle, point)) || neighbors(point, battle.grid).some(p => ['w', 'r'].includes(tile(battle,p)))
+const fortified = (battle: Battle, point: Point) => ['G', 'W', 'c', 'B'].includes(tile(battle,point))
+const burning = (battle: Battle, point: Point) => battle.burning?.some(p => p.x === point.x && p.y === point.y) ?? false
+const debuffed = (unit: Unit) => unit.seven?.effects.some(e => e.kind === 'pin' || e.value < 0) ?? false
+const buffed = (unit: Unit) => unit.seven?.effects.some(e => ['defense','guard'].includes(e.kind) && e.value > 0) ?? false
+const log = (battle: Battle, message: string) => { battle.log = [...battle.log.slice(-19), message] }
+const alive = (battle: Battle, side: Unit['side']) => battle.units.filter(u => u.side === side && u.currentHP > 0)
+const commander = (battle: Battle, unit: Unit) => unit.side === 'ally' ? unit.captain
+  : battle.objectives?.includes(unit.name) ?? battle.units.find(u => u.side === 'enemy')?.id === unit.id
+export const sevenTroop = (unit: Unit) => sevenOfficers[unit.name].troop
+export function sevenEffect(unit: Unit, kind: SevenEffectKind) {
+  const values = unit.seven?.effects.filter(e => e.kind === kind).map(e => e.value) ?? []
+  return Math.max(0,...values) + Math.min(0,...values)
+}
+export function prepareSevenUnit(unit: Unit, loadout?: SevenLoadout) {
+  if (!sevenOfficers[unit.name]) throw new Error(`칠령전기 능력 미등록: ${unit.name}`)
+  unit.seven = makeSevenState(unit.name, loadout)
+  unit.role = sevenRoleFor(unit.name)
+  const kind = sevenTroop(unit), stats = sevenClasses[kind]
+  unit.troopClass = kind === 'cavalry' ? 'cavalry' : kind === 'crossbow' ? 'ranged' : 'infantry'
+  unit.move = stats.move; unit.range = stats.range; unit.mp = unit.currentMP = 0
+  delete unit.pinnedUntil; delete unit.confusedUntil
+  unit.sevenOrigin = { x: unit.x, y: unit.y }
+}
+export function sevenPhysicalStats(unit: Unit) {
+  const stats = sevenClasses[sevenTroop(unit)]
+  const command = Math.floor(unit.currentHP * battleAttributes(unit)[2] / 20000)
+  return {
+    attack: Math.max(1,Math.floor((command + stats.attack + (unit.fieldAttack ?? 0)) * (100 + sevenEffect(unit,'attack')) / 100)),
+    defense: Math.max(0,Math.floor((command + stats.defense + (unit.fieldDefense ?? 0)) * (100 + sevenEffect(unit,'defense')) / 100)),
+  }
+}
+export function sevenMovement(unit: Unit) {
+  if (sevenEffect(unit,'pin')) return 0
+  return Math.max(0,sevenClasses[sevenTroop(unit)].move + sevenEffect(unit,'move'))
+}
+export function sevenTravelCost(map: readonly string[], point: Point, unit: Unit): number | null {
+  const base = movementCost(map,point)
+  if (base === null) return null
+  return ['f','p','M'].includes(map[point.y]?.[point.x]) && (has(unit,'trail') || rule(unit)==='terrain') ? Math.max(1,base-1) : base
+}
+
+type DamageContext = { power?: number; school?: 'physical' | 'strategy'; normal?: boolean; counter?: boolean; linked?: boolean; fire?: boolean; artId?: string; targets?: number; pierce?: number }
+function condition(battle: Battle, source: Unit, target: Unit, name: string | undefined, context: DamageContext) {
+  const r = source.currentHP / source.hp, t = target.currentHP / target.hp
+  switch(name) {
+    case undefined: return true
+    case 'morale': return (source.morale ?? 0) > (target.morale ?? 0)
+    case 'still': return !source.seven?.moved
+    case 'waterGate': return water(battle,source) || fortified(battle,source)
+    case 'wounded': return r<=.5
+    case 'healthyTargetArt': return t>=.5 && !context.normal && context.school!=='strategy'
+    case 'hurt': return !!source.seven?.hurt
+    case 'isolatedTarget': return adjacent(battle,target).length===0
+    case 'buffedTarget': return buffed(target)
+    case 'woundedAlly': return adjacent(battle,source).some(u=>u.currentHP<=u.hp/2)
+    case 'firstOrWater': return !source.seven?.lastTarget || water(battle,source)
+    case 'force': return (context.normal || context.counter) && battleAttributes(source)[0]>battleAttributes(target)[0]
+    case 'firstDay': return !battle.units.some(u=>u.side===source.side && u.seven?.daily.attack===battle.round)
+    case 'alone': return adjacent(battle,source).length===0
+    case 'movingShot': return (source.seven?.moved ?? 0)>=2 && sevenTroop(source)==='crossbow'
+    case 'stillShot': return !source.seven?.moved && sevenTroop(source)==='crossbow'
+    case 'farShot': return distance(battle,source,target)>=2
+    case 'repeat': return source.seven?.lastTarget===target.id
+    case 'close': return distance(battle,source,target)===1
+    case 'terrain': return forest(battle,source) || fortified(battle,source)
+    case 'cautious': return adjacent(battle,source).length>=2 && !context.normal
+    case 'debuffedStrategy': return debuffed(target) && context.school==='strategy'
+    case 'burning': return burning(battle,target) || neighbors(target,battle.grid).some(p=>burning(battle,p))
+    case 'first': return !source.seven?.lastTarget
+    case 'healthy': return r>=.5
+    case 'mountain': return ['m','M'].includes(tile(battle,source))
+    case 'moreTroops': return source.currentHP>target.currentHP
+    case 'fireTarget': return burning(battle,target)
+    case 'camp': return ['B','c'].includes(tile(battle,source))
+    case 'debuffed': return debuffed(target)
+    case 'grouped': return adjacent(battle,source).length>=2
+    case 'full': return source.currentHP===source.hp
+    case 'woundedTarget': return t<=.5
+    case 'gate': return ['G','W'].includes(tile(battle,source))
+    case 'damagedTarget': return t<1
+    case 'captain': return adjacent(battle,source).some(u=>commander(battle,u))
+    case 'nearGate': return fortified(battle,source) || neighbors(source,battle.grid).some(p=>['G','W'].includes(tile(battle,p)))
+    case 'outnumbered': return alive(battle,source.side).length<alive(battle,target.side).length && context.school==='strategy'
+    case 'allyCounter': return !!context.counter && adjacent(battle,source).length>0
+    case 'campRange': return ['B','c'].includes(tile(battle,source)) && distance(battle,source,target)>1
+    case 'healthyCounter': return r>=.5 && !!context.counter
+    case 'paired': return adjacent(battle,target,false).some(u=>u.id!==source.id)
+    case 'unacted': return !target.done
+    case 'ally': return adjacent(battle,source).length>0
+    case 'targetWater': return water(battle,target)
+    case 'formation': return adjacent(battle,source).some(u=>['shield','spear'].includes(sevenTroop(u)))
+    case 'home': return !!source.sevenOrigin && distance(battle,source,source.sevenOrigin)<=1
+    case 'fortified': return !source.seven?.moved && (!context.normal || distance(battle,source,target)>1)
+    case 'slowed': return sevenEffect(target,'move')<0 || sevenEffect(target,'pin')>0
+    case 'bigger': return source.currentHP<target.currentHP
+    case 'loneGuard': return !!source.seven?.lastTarget && adjacent(battle,source).length===0
+    default: return false
+  }
+}
+function outgoing(battle: Battle, source: Unit, target: Unit, context: DamageContext) {
+  const passive = passiveRules[rule(source) ?? ''], state=source.seven!
+  let bonus = passive?.attack && condition(battle,source,target,passive.condition,context) ? passive.attack : 0
+  if(has(source,'assault') && context.normal) bonus+=10
+  if(has(source,'martial') && context.artId && context.school!=='strategy') bonus+=10
+  if(has(source,'strategist') && context.school==='strategy') bonus+=10
+  if(has(source,'pursuit') && target.currentHP<=target.hp/2) bonus+=15
+  if(has(source,'cooperate') && context.linked) bonus+=15
+  if(rule(source)==='surrounded') bonus+=Math.min(15,adjacent(battle,source,false).length*5)
+  if(rule(source)==='momentum' && context.school!=='strategy') bonus+=Math.min(16,state.moved*4)
+  if(rule(source)==='hybrid' && context.artId && state.lastSchool && state.lastSchool!==context.school) bonus+=15
+  if(rule(source)==='patience' && state.charged && context.artId) bonus+=20
+  if(rule(source)==='varied' && context.artId && state.lastArt && state.lastArt!==context.artId) bonus+=10
+  if(rule(source)==='fire' && context.fire) bonus+=15
+  if(rule(source)==='multi' && (context.targets ?? 1)>1) bonus+=10
+  const around=[source,...adjacent(battle,source)]
+  if(context.normal && around.some(u=>rule(u)==='attackAura')) bonus+=8
+  if(around.some(u=>rule(u)==='tyranny' && u!==source)) bonus+=10
+  if(sevenTroop(source)==='crossbow' && around.some(u=>rule(u)==='waterShot' && water(battle,u))) bonus+=10
+  if(sevenTroop(source)==='cavalry' && state.moved && around.some(u=>rule(u)==='cavalryAura')) bonus+=10
+  const mark=target.seven?.effects.find(e=>e.kind==='mark' && e.source!==source.id)
+  if(mark) bonus+=mark.value
+  return Math.min(60,bonus)
+}
+function mitigation(battle: Battle, target: Unit, source: Unit, context: DamageContext) {
+  const passive=passiveRules[rule(target) ?? ''], values:number[]=[]
+  if(passive?.guard && condition(battle,target,source,passive.condition,context)) values.push(passive.guard)
+  if(has(target,'iron') && context.normal) values.push(10)
+  if(has(target,'insight') && !context.normal && !context.counter) values.push(10)
+  if(has(target,'grit') && target.currentHP<=target.hp*.3) values.push(15)
+  if(has(target,'fireproof') && context.fire) values.push(25)
+  if(rule(target)==='brave' && adjacent(battle,target,false).length>=2) values.push(15)
+  if(rule(target)==='firstGuard' && target.seven?.daily.hurt!==battle.round) values.push(20)
+  values.push(sevenEffect(target,'guard'))
+  const friends=adjacent(battle,target)
+  if(friends.some(u=>has(u,'aide'))) values.push(5)
+  if(friends.some(u=>rule(u)==='benevolent') && target.currentHP<=target.hp/2) values.push(10)
+  if([target,...friends].some(u=>rule(u)==='fort' && fortified(battle,u))) values.push(10)
+  if(friends.some(u=>rule(u)==='rangedGuardAura') && sevenTroop(target)==='crossbow') values.push(10)
+  if(friends.some(u=>rule(u)==='defenseAura') && buffed(target)) values.push(5)
+  let multiplier=values.reduce((n,value)=>n*(1-value/100),1)
+  if(friends.some(u=>rule(u)==='tyranny')) multiplier*=1.05
+  return Math.max(.65,multiplier)
+}
+export function sevenDamage(battle: Battle, source: Unit, target: Unit, context: DamageContext={}) {
+  const stats=sevenPhysicalStats(source), defense=sevenPhysicalStats(target).defense
+  const pierce=Math.min(25,(context.pierce ?? 0)+(has(source,'armorPierce') || rule(source)==='pierce' ? 10 : 0))
+  let base=context.school==='strategy'
+    ? Math.max(8,25+(battleAttributes(source)[1]-battleAttributes(target)[1])*.25)
+    : basicPhysicalDamage(stats.attack,Math.floor(defense*(1-pierce/100)))
+  if(context.counter) base=Math.max(1,Math.floor(base*.75))
+  const advantage:Record<string,string>={cavalry:'shield',shield:'crossbow',crossbow:'spear',spear:'cavalry'}
+  const counterBonus=context.counter ? sevenEffect(source,'counter') : 0
+  return Math.max(1,Math.floor(base*30*(context.power ?? 100)/100*(advantage[sevenTroop(source)]===sevenTroop(target) ? 1.2 : 1)
+    *(1+(outgoing(battle,source,target,context)+counterBonus)/100)*mitigation(battle,target,source,context)))
+}
+export function sevenMorale(battle: Battle, target: Unit, amount: number) {
+  if(amount>0 && adjacent(battle,target).some(u=>rule(u)==='moraleAura')) amount=Math.ceil(amount*1.2)
+  if(amount<0 && adjacent(battle,target).some(u=>rule(u)==='moraleGuard')) amount=Math.ceil(amount*.7)
+  target.morale=Math.max(0,Math.min(100,(target.morale ?? 40)+amount))
+}
+function effectBonus(battle: Battle, source: Unit, target: Unit, value: number, id: string) {
+  let bonus=rule(source)==='varied' && source.seven?.lastArt && source.seven.lastArt!==id ? .1 : 0
+  if(value>0 && rule(source)==='support') bonus+=.2
+  if(value>0 && rule(source)==='rearSupport' && !adjacent(battle,source,false).length) bonus+=.15
+  if(value>0 && rule(source)==='army') bonus+=Math.min(.15,alive(battle,source.side).length*.03)
+  if(value<0) {
+    if(rule(source)==='debuff') bonus+=.2
+    if(rule(source)==='cruel' && target.currentHP<=target.hp/2) bonus+=.2
+    if(rule(source)==='lowMorale' && (target.morale ?? 40)<40) bonus+=.2
+    if(rule(source)==='waterDebuff' && water(battle,target)) bonus+=.2
+    if(adjacent(battle,source).some(u=>rule(u)==='debuffAura')) bonus+=.1
+  }
+  return Math.round(value*(1+bonus))
+}
+export function addSevenEffect(battle: Battle, source: Unit, target: Unit, kind: SevenEffectKind, value: number, artId='') {
+  if(!target.seven || target.currentHP<=0) return
+  if(kind==='protect' && source.id===target.id) return
+  if(kind==='pin' && (target.seven.pinImmuneUntil>=target.seven.turn || sevenEffect(target,'immune') || has(target,'calm')
+    || ['brave','immune'].includes(rule(target) ?? '') || rule(target)==='discipline' && target.currentHP>=target.hp/2
+    || rule(target)==='stillImmune' && !target.seven.moved)) return
+  const until=target.seven.turn+1
+  const actual=['attack','defense','guard'].includes(kind) ? effectBonus(battle,source,target,value,artId) : value
+  const existing=target.seven.effects.find(e=>e.kind===kind && e.source===source.id && Math.sign(e.value)===Math.sign(actual))
+  if(existing) { existing.value=Math.abs(actual)>Math.abs(existing.value) ? actual : existing.value; existing.until=Math.max(existing.until,until) }
+  else target.seven.effects.push({kind,value:actual,until,source:source.id})
+}
+function cleanseSeven(target: Unit) {
+  if(!target.seven) return
+  if(sevenEffect(target,'pin')) target.seven.pinImmuneUntil=target.seven.turn+1
+  target.seven.effects=target.seven.effects.filter(e=>e.value>=0 && !['pin','noCounter','mark','link'].includes(e.kind))
+  delete target.pinnedUntil; delete target.confusedUntil
+}
+export function healSeven(battle: Battle, source: Unit, target: Unit, percent: number, shared=false) {
+  if(!target.seven || target.currentHP<=0) return 0
+  let multiplier=1+(has(source,'medicine') ? .2 : 0)
+  if(adjacent(battle,target).some(u=>rule(u)==='supply')) multiplier+=.15
+  if(rule(source)==='rearSupport' && !adjacent(battle,source,false).length) multiplier+=.15
+  const amount=Math.max(0,Math.min(target.hp-target.currentHP,Math.floor(target.hp*.2)-target.seven.healed,Math.floor(target.hp*percent/100*multiplier)))
+  target.currentHP+=amount; target.seven.healed+=amount
+  if(amount) log(battle,`${source.name} → ${target.name} · 병력 ${amount} 회복 (누적 ${target.seven.healed}/${Math.floor(target.hp*.2)})`)
+  if(amount && !shared && rule(target)==='healShare') for(const friend of adjacent(battle,target)) healSeven(battle,target,friend,amount*.3/friend.hp*100,true)
+  return amount
+}
+// Redirect, linked damage and reactions are deliberately one level deep.
+export function sevenHit(battle: Battle, source: Unit | undefined, target: Unit, damage: number, reactive=false) {
+  if(!target.seven || target.currentHP<=0) return 0
+  let protector:Unit|undefined, share=0
+  if(!reactive) {
+    const guard=target.seven.effects.find(e=>e.kind==='protect' && battle.units.some(u=>u.id===e.source && u.currentHP>0 && u.side===target.side))
+    if(guard) { protector=battle.units.find(u=>u.id===guard.source); share=guard.value }
+    if(!protector && commander(battle,target)) { protector=adjacent(battle,target).find(u=>rule(u)==='captainGuard'); if(protector) share=30 }
+  }
+  if(protector && protector!==target) {
+    const redirected=Math.floor(damage*Math.min(30,share)/100)
+    sevenHit(battle,source,protector,redirected,true); damage-=redirected
+    log(battle,`${protector.name} · ${target.name}의 피해 ${redirected} 대신 부담`)
+  }
+  const before=target.currentHP
+  target.currentHP=Math.max(0,before-Math.max(0,damage))
+  if(!target.currentHP && rule(target)==='immortal' && !target.seven.survived) { target.currentHP=1; target.seven.survived=true; log(battle,`${target.name} · 불굴의 호위 발동`) }
+  const actual=before-target.currentHP
+  target.seven.hurt=true; target.seven.daily.hurt=battle.round
+  if(source && source.side!==target.side && !reactive) {
+    if(rule(target)==='charm' && target.seven.daily['charm:'+source.id]!==battle.round) { sevenMorale(battle,source,-8); target.seven.daily['charm:'+source.id]=battle.round }
+    const links=target.seven.effects.filter(e=>e.kind==='link')
+    for(const link of links) for(const other of battle.units.filter(u=>u!==target && u.side===target.side && u.currentHP>0 && u.seven?.effects.some(e=>e.kind==='link' && e.source===link.source))) sevenHit(battle,source,other,Math.floor(actual*link.value/100),true)
+    const revenge=adjacent(battle,target).find(u=>rule(u)==='revenge' && u.seven?.daily.revenge!==battle.round && distance(battle,u,source)<=1)
+    if(revenge) { revenge.seven!.daily.revenge=battle.round; sevenHit(battle,revenge,source,sevenDamage(battle,revenge,source,{power:40}),true); log(battle,`${revenge.name} · 고지악래 보복`) }
+  }
+  if(before>0 && !target.currentHP) {
+    for(const friend of alive(battle,target.side)) {
+      if(rule(friend)==='deathMorale') sevenMorale(battle,friend,10)
+      if(rule(friend)==='deathGuard' && distance(battle,friend,target)<=1) addSevenEffect(battle,friend,friend,'defense',15)
+    }
+    if(source && source.currentHP>0 && source.side!==target.side) {
+      if(has(source,'elated') || rule(source)==='killMorale') sevenMorale(battle,source,10)
+      source.seven!.daily.kill=battle.round
+      if(rule(source)==='terror') for(const enemy of adjacent(battle,source,false)) sevenMorale(battle,enemy,-10)
+      for(const commander of [source,...adjacent(battle,source)].filter(u=>rule(u)==='leader' && u.seven?.daily.leader!==battle.round)) {
+        commander.seven!.daily.leader=battle.round
+        for(const friend of [commander,...adjacent(battle,commander)]) sevenMorale(battle,friend,8)
+      }
+    }
+  }
+  return actual
+}
+export function sevenAfterAttack(battle: Battle, source: Unit, target: Unit) {
+  if(!source.seven) return
+  target.seven!.effects=target.seven!.effects.filter(e=>e.kind!=='mark' || e.source===source.id)
+  if(rule(source)==='mark' && target.currentHP>0) addSevenEffect(battle,source,target,'mark',15)
+  source.seven.hurt=false; source.seven.charged=false
+  source.seven.lastTarget=target.id; source.seven.daily.attack=battle.round
+}
+export function beginSevenTurn(battle: Battle, unit: Unit) {
+  const state=unit.seven
+  if(!state || state.begunRound===battle.round) return
+  state.begunRound=battle.round; state.turn++; state.moved=0
+  for(const id of Object.keys(state.cooldowns)) state.cooldowns[id]=Math.max(0,state.cooldowns[id]-1)
+  if(has(unit,'order')) sevenMorale(battle,unit,5)
+  if(rule(unit)==='opening' && state.turn===1) for(const friend of adjacent(battle,unit)) sevenMorale(battle,friend,10)
+  const rear=adjacent(battle,unit).find(u=>rule(u)==='rear' && u.seven?.daily.rear!==battle.round)
+  if(rear && sevenEffect(unit,'pin')) { cleanseSeven(unit); rear.seven!.daily.rear=battle.round }
+}
+export function finishSevenTurn(battle: Battle, unit: Unit, waited=false) {
+  const state=unit.seven
+  if(!state) return
+  if(waited) {
+    if(has(unit,'prepare')) addSevenEffect(battle,unit,unit,'guard',10)
+    if(rule(unit)==='patience') state.charged=true
+    if(rule(unit)==='waitAura') for(const friend of adjacent(battle,unit)) addSevenEffect(battle,unit,friend,'guard',10)
+  }
+  if(state.effects.some(e=>e.kind==='pin' && e.until<=state.turn)) state.pinImmuneUntil=state.turn+1
+  state.effects=state.effects.filter(e=>e.until>state.turn)
+}
+function safeCell(battle: Battle, unit: Unit, point: Point) {
+  return validCell(point,battle.map) && !unitAt(battle,point) && sevenTravelCost(battle.map,point,unit)!==null
+}
+function escapeCell(battle: Battle, unit: Unit, threat?: Point) {
+  return neighbors(unit,battle.grid).filter(p=>safeCell(battle,unit,p)).sort((a,b)=>
+    (threat ? distance(battle,b,threat)-distance(battle,a,threat) : 0) || a.y-b.y || a.x-b.x)[0]
+}
+function artFor(unit: Unit, id: string) { return unit.seven && sevenArts(unit.name,unit.seven).find(row=>row.id===id)?.art }
+export function sevenArtTargets(battle: Battle, unit: Unit, id: string): Point[] {
+  const art=artFor(unit,id)
+  if(!art || !unit.seven || unit.done || unit.currentHP<=0 || (unit.seven.cooldowns[id] ?? 0)>0 || unit.confusedUntil!==undefined) return []
+  if(art.requirement==='forest' && !forest(battle,unit)) return []
+  const cells:Point[]=[]
+  for(let y=0;y<battle.map.length;y++) for(let x=0;x<battle.map[y].length;x++) {
+    const point={x,y}, d=distance(battle,unit,point), target=unitAt(battle,point)
+    if(!validCell(point,battle.map) || d>art.range) continue
+    if(art.target==='cell') {
+      if(art.trap && !target && safeCell(battle,unit,point)) cells.push(point)
+      else if(art.extinguish && [point,...neighbors(point,battle.grid)].some(p=>burning(battle,p))) cells.push(point)
+      continue
+    }
+    if(!target || (art.target==='ally')!==(target.side===unit.side)) continue
+    if(art.target==='enemy' && d===0) continue
+    if(art.requirement==='water' && !water(battle,target)) continue
+    if(art.movement==='through') {
+      const direction=battle.grid==='hex' ? hexDirection(unit,target) : -1
+      if(direction<0 || sevenEffect(unit,'pin')) continue
+      const end=hexStep(unit,direction,d+1)
+      if(!safeCell(battle,unit,end)) continue
+      const line=Array.from({length:d},(_,i)=>hexStep(unit,direction,i+1))
+      if(line.some(p=>sevenTravelCost(battle.map,p,unit)===null || unitAt(battle,p)?.side===unit.side)) continue
+    } else if(art.movement==='approach' && d>1) {
+      if(sevenEffect(unit,'pin')) continue
+      const cells=reachable(battle,unit,movementLimit(unit))
+      if(!cells.some(p=>!p.occupied && distance(battle,p,target)===1)) continue
+    }
+    if(art.movement==='rescue' && (unit===target || sevenEffect(unit,'pin') || !neighbors(target,battle.grid).some(p=>safeCell(battle,unit,p)))) continue
+    if(art.movement==='displace' && !escapeCell(battle,target)) continue
+    if(art.effects?.protect && unit===target) continue
+    cells.push(point)
+  }
+  return cells
+}
+export function sevenArtArea(battle: Battle, unit: Unit, id: string, aim: Point): Unit[] {
+  const art=artFor(unit,id)
+  if(!art) return []
+  const appropriate=(u:Unit)=>u.currentHP>0 && (art.target==='ally')===(u.side===unit.side)
+  const first=unitAt(battle,aim)
+  let targets=first && appropriate(first) ? [first] : []
+  if(art.movement==='through' && battle.grid==='hex') {
+    const direction=hexDirection(unit,aim), d=distance(battle,unit,aim)
+    targets=Array.from({length:d},(_,i)=>unitAt(battle,hexStep(unit,direction,i+1))).filter((u):u is Unit=>!!u && appropriate(u))
+  } else if(art.shape==='fan' && battle.grid==='hex') {
+    const direction=hexDirection(unit,aim)
+    const points=direction>=0 ? [-1,0,1].map(offset=>hexStep(unit,direction+offset)) : [aim]
+    targets=points.flatMap(p=>{const u=unitAt(battle,p);return u && appropriate(u) ? [u] : []})
+  } else if(art.shape==='around') targets=battle.units.filter(u=>appropriate(u) && distance(battle,unit,u)===1)
+  else if(art.radius) targets=[...targets,...battle.units.filter(u=>u!==first && appropriate(u) && distance(battle,aim,u)<=art.radius!)]
+  else if(art.shape==='chain') {
+    while(targets.length<(art.maxTargets ?? 3)) {
+      const next=battle.units.find(u=>appropriate(u) && !targets.includes(u) && targets.some(other=>distance(battle,other,u)===1))
+      if(!next) break
+      targets.push(next)
+    }
+  }
+  return targets.slice(0,art.maxTargets ?? 1)
+}
+export function sevenArtPreview(battle: Battle, unit: Unit, id: string, aim: Point) {
+  const art=artFor(unit,id)
+  if(!art || !sevenArtTargets(battle,unit,id).some(p=>p.x===aim.x && p.y===aim.y)) return []
+  const targets=sevenArtArea(battle,unit,id,aim)
+  const simulation=structuredClone(battle)
+  simulation.events=[]
+  const source=simulation.units.find(u=>u.id===unit.id)!
+  if(!useSevenArt(simulation,source,id,aim)) return []
+  return targets.map(target=>({target,damage:art.power ? Math.max(0,target.currentHP-simulation.units.find(u=>u.id===target.id)!.currentHP) : 0}))
+}
+function moveSeven(battle: Battle, unit: Unit, path: Point[]) {
+  if(!path.length) return
+  const start={x:unit.x,y:unit.y}
+  const actual=walkSeven(battle,unit,path)
+  unit.seven!.moved+=actual.length
+  if(actual.length) battle.events?.push({move:{unit:unit.id,path:[start,...actual]}})
+}
+export function walkSeven(battle: Battle, unit: Unit, path: Point[]) {
+  const result:Point[]=[]
+  for(const point of path) {
+    const trap=battle.sevenTraps?.find(t=>t.side!==unit.side && t.x===point.x && t.y===point.y)
+    const occupied=unitAt(battle,point)
+    if(!trap || !occupied || occupied===unit) { unit.x=point.x; unit.y=point.y; result.push(point) }
+    if(trap) {
+      const source=battle.units.find(u=>u.id===trap.source)
+      battle.sevenTraps=battle.sevenTraps?.filter(t=>t!==trap)
+      if(source) { sevenHit(battle,source,unit,sevenDamage(battle,source,unit,{power:90,school:'strategy',artId:'trap'})); addSevenEffect(battle,source,unit,'pin',1) }
+      log(battle,`${unit.name} · 십면매복 함정 발동`)
+      delete battle.pendingMove
+      break
+    }
+  }
+  return result
+}
+export function useSevenArt(battle: Battle, unit: Unit, id: string, aim: Point) {
+  const art=artFor(unit,id), state=unit.seven
+  if(!art || !state || !sevenArtTargets(battle,unit,id).some(p=>p.x===aim.x && p.y===aim.y)) return false
+  const targets=sevenArtArea(battle,unit,id,aim)
+  if(art.movement==='approach' && distance(battle,unit,aim)>1) {
+    const cells=reachable(battle,unit,movementLimit(unit))
+    const end=cells.filter(p=>!p.occupied && distance(battle,p,aim)===1).sort((a,b)=>a.cost-b.cost)[0]
+    if(!end) return false
+    moveSeven(battle,unit,movementPath(cells,end))
+  }
+  if(art.movement==='through') {
+    const direction=hexDirection(unit,aim), steps=distance(battle,unit,aim)+1
+    moveSeven(battle,unit,Array.from({length:steps},(_,i)=>hexStep(unit,direction,i+1)))
+  }
+  if(art.movement==='rescue') {
+    const end=neighbors(aim,battle.grid).filter(p=>safeCell(battle,unit,p)).sort((a,b)=>distance(battle,unit,a)-distance(battle,unit,b))[0]
+    if(!end) return false
+    moveSeven(battle,unit,[end])
+  }
+  unit.done=true; state.cooldowns[id]=art.cooldown
+  log(battle,`${unit.name} · ${art.name} 사용 · 쿨타임 ${art.cooldown}턴`)
+  if(art.trap) battle.sevenTraps=[...(battle.sevenTraps ?? []).filter(t=>t.source!==unit.id),{x:aim.x,y:aim.y,source:unit.id,side:unit.side}]
+  if(art.extinguish) {
+    const center=art.target==='cell' ? aim : unit
+    battle.burning=battle.burning?.filter(p=>distance(battle,p,center)>1)
+  }
+  if(unit.currentHP<=0 || sevenEffect(unit,'pin') && art.movement) return true
+  const impacts=[]
+  for(const target of targets) {
+    if(art.removeBuff) target.seven!.effects=target.seven!.effects.filter(e=>!(e.value>0 && ['defense','guard'].includes(e.kind)))
+    if(unit.name==='곽가') for(const [kind,value] of Object.entries(art.effects ?? {})) addSevenEffect(battle,unit,target,kind as SevenEffectKind,value!,id)
+    if(art.power) {
+      let power=art.power
+      if(art.terrainBonus && (forest(battle,unit) || forest(battle,target) || water(battle,target))) power*=1.15
+      if(art.healthyBonus && target.currentHP>=target.hp/2) power*=1.1
+      if(art.actedBonus && target.done) power*=1.15
+      let damage=0
+      for(let hit=0;hit<(art.hits ?? 1) && target.currentHP>0;hit++) damage+=sevenHit(battle,unit,target,sevenDamage(battle,unit,target,{power,school:art.school,artId:id,targets:targets.length,pierce:art.pierce,fire:art.fire}))
+      impacts.push({attacker:unit.id,target:target.id,kind:'attack' as const,damage,remainingHP:target.currentHP,blocked:false,technique:art.name,...(art.fire ? {element:'fire' as const} : {})})
+    }
+    if(art.heal) healSeven(battle,unit,target,art.heal*(rule(unit)==='varied' && state.lastArt && state.lastArt!==id ? 1.1 : 1))
+    if(art.cleanse) cleanseSeven(target)
+    if(art.morale) sevenMorale(battle,target,art.morale)
+    if(unit.name!=='곽가') for(const [kind,value] of Object.entries(art.effects ?? {})) addSevenEffect(battle,unit,target,kind as SevenEffectKind,value!,id)
+    if(art.fire) battle.burning=[...(battle.burning ?? []).filter(p=>p.x!==target.x || p.y!==target.y),{x:target.x,y:target.y,round:battle.round,source:unit.id}]
+    if(art.push && target.currentHP>0) {
+      const direction=hexDirection(unit,target), point=direction>=0 ? hexStep(target,direction) : undefined
+      if(point && safeCell(battle,target,point)) moveSeven(battle,target,[point])
+      else sevenHit(battle,unit,target,Math.floor(sevenDamage(battle,unit,target,{power:20})),true)
+    }
+    if(art.movement==='displace') { const end=escapeCell(battle,target,adjacent(battle,target,false)[0]); if(end) moveSeven(battle,target,[end]) }
+  }
+  if(impacts.length) { const [impact,...additionalImpacts]=impacts; battle.events?.push({impact:{...impact,facing:unit.facing ?? 'down'},additionalImpacts}) }
+  for(const [kind,value] of Object.entries(art.selfEffects ?? {})) addSevenEffect(battle,unit,unit,kind as SevenEffectKind,value!,id)
+  if(art.selfMorale) for(const friend of [unit,...adjacent(battle,unit)]) sevenMorale(battle,friend,art.selfMorale)
+  if(unit.name==='하후돈') cleanseSeven(unit)
+  if(art.movement==='retreat' || rule(unit)==='agile' && art.power) {
+    const end=escapeCell(battle,unit,aim)
+    if(end && !sevenEffect(unit,'pin') && unit.currentHP>0) moveSeven(battle,unit,[end])
+  }
+  if(art.power && targets[0]) sevenAfterAttack(battle,unit,targets[0])
+  state.lastArt=id; state.lastSchool=art.school
+  return true
+}
+export function sevenAIPlan(battle: Battle, unit: Unit) {
+  if(!unit.seven) return undefined
+  let best:{id:string;aim:Point;score:number}|undefined
+  for(const {id,art} of sevenArts(unit.name,unit.seven)) for(const aim of sevenArtTargets(battle,unit,id)) {
+    const targets=sevenArtArea(battle,unit,id,aim)
+    let score=0
+    for(const target of targets) {
+      if(art.power) score+=Math.min(target.currentHP,sevenDamage(battle,unit,target,{power:art.power,school:art.school,artId:id,targets:targets.length})*(art.hits ?? 1))
+      if(art.heal) score+=Math.max(0,Math.min(target.hp-target.currentHP,target.hp*.2-(target.seven?.healed ?? 0),target.hp*art.heal/100))*1.3
+      if(art.cleanse && debuffed(target)) score+=500
+      if(art.effects) for(const [kind,value] of Object.entries(art.effects)) {
+        const existing=sevenEffect(target,kind as SevenEffectKind)
+        if(Math.abs(existing)<Math.abs(value!)) {
+          if(art.target==='enemy' || adjacent(battle,target,false).length || distance(battle,target,unit)<2 && adjacent(battle,unit,false).length) score+=kind==='pin' ? 350 : 180
+        }
+      }
+      if(art.morale && target.morale!==undefined) score+=Math.min(Math.abs(art.morale),art.morale>0 ? 100-target.morale : target.morale)*5
+    }
+    if(art.trap && adjacent(battle,unit,false).some(u=>distance(battle,u,aim)<=1) && !battle.sevenTraps?.some(t=>t.source===unit.id)) score+=250
+    if(art.extinguish && burning(battle,unit)) score+=250
+    if(score>0 && (!best || score>best.score)) best={id,aim,score}
+  }
+  return best
+}
+export function sevenAI(battle: Battle, unit: Unit) {
+  const best=sevenAIPlan(battle,unit)
+  return !!best && useSevenArt(battle,unit,best.id,best.aim)
+}

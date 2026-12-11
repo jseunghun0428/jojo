@@ -8,8 +8,11 @@ import { roles, troopClasses } from './unit-classes.ts'
 import type { TroopClass } from './unit-classes.ts'
 import { webCampaign } from './jo-game.ts'
 import type { CampaignData } from './jo-game.ts'
-import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, drawSpoils, expeditionCampaign, prepareExpedition, spoils, troopBudget } from './expedition.ts'
+import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, drawSpoils, expeditionCampaign, prepareExpedition, spoils, troopBudget, troopCapacity } from './expedition.ts'
 import type { Spoil, SpoilCounts } from './expedition.ts'
+import { makeSevenState, sevenOfficers, validSevenLoadout } from './seven-abilities.ts'
+import type { SevenLoadout } from './seven-abilities.ts'
+import { beginSevenTurn, prepareSevenUnit } from './seven-combat.ts'
 
 export type CampaignGrowth = { level: number; xp: number }
 
@@ -50,6 +53,10 @@ export function settleClear(state: Campaign, data: CampaignData): Campaign {
 }
 
 export type Campaign = {
+  initialTroops?: number
+  troopRulesVersion?: 2
+  troopCapacityBase?: number
+  abilityLoadouts?: Record<string, SevenLoadout>
   troopAssignments?: Record<string, number>
   troopLosses?: number
   spoils?: SpoilCounts
@@ -75,6 +82,7 @@ export type Campaign = {
 }
 
 export type Action =
+  | { type: 'abilityLoadout'; id: string; loadout: SevenLoadout }
   | { type: 'assignTroops'; id: string; count: number }
   | { type: 'claimSpoil'; id: Spoil }
   | { type: 'draft'; id: string }
@@ -96,7 +104,7 @@ export function createCampaign(expedition = false): Campaign {
   return {
     phase: 'draft', progression: { ...initialProgression }, troopSizeVersion: 1, stage: 1, roster: [], captain: null, lineup: [], gold: 0,
     inventory: { salve: expedition ? 0 : 1, tonic: expedition ? 0 : 1 }, treasures: [], equipment: {},
-    ...(expedition && { troopAssignments: {} }),
+    ...(expedition && { troopAssignments: {}, troopRulesVersion: 2, troopCapacityBase: DEFAULT_ASSIGNMENT }),
     offers: { officers: [], treasures: [] }, battle: null,
   }
 }
@@ -150,7 +158,7 @@ function addToLineup(state: Campaign, id: string, data: CampaignData): Campaign 
   if (state.lineup.includes(id) || state.lineup.length >= (data.expedition ? EXPEDITION_FIELD_LIMIT : FIELD_LIMIT)) return state
   const lineup = [...state.lineup, id]
   if (!data.expedition) return { ...state, lineup }
-  const available = Math.min(assignedTroops(state, id) || TROOP_STEP, troopBudget(state).reserve)
+  const available = Math.min(assignedTroops(state, id) || TROOP_STEP, troopBudget(state).reserve, troopCapacity(state))
   const count = Math.floor(available / TROOP_STEP) * TROOP_STEP
   if (count <= 0) return state
   return { ...state, lineup, troopAssignments: { ...state.troopAssignments, [id]: count } }
@@ -158,6 +166,13 @@ function addToLineup(state: Campaign, id: string, data: CampaignData): Campaign 
 
 export function campaignReducer(state: Campaign, action: Action, data: CampaignData = webCampaign): Campaign {
   switch (action.type) {
+    case 'abilityLoadout': {
+      if (!data.expedition || !state.roster.includes(action.id)
+        || !(state.phase === 'camp' || state.phase === 'draft' && state.draftConfirmed)
+        || !validSevenLoadout(officerById[action.id].name, action.loadout)) return state
+      const loadout: SevenLoadout = { traits: [...action.loadout.traits], arts: [...action.loadout.arts] }
+      return { ...state, abilityLoadouts: { ...state.abilityLoadouts, [action.id]: loadout } }
+    }
     case 'reset':
       return createCampaign(data.expedition)
     case 'assignTroops': {
@@ -169,7 +184,9 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
       return { ...state, troopAssignments: { ...state.troopAssignments, [action.id]: action.count } }
     }
     case 'confirmDraft':
-      return state.phase === 'draft' && state.captain ? { ...state, draftConfirmed: true } : state
+      return state.phase === 'draft' && state.captain ? { ...state, draftConfirmed: true,
+        ...(data.expedition && { initialTroops: state.initialTroops ?? Math.min(EXPEDITION_FIELD_LIMIT, state.roster.length) * DEFAULT_ASSIGNMENT }),
+      } : state
     case 'changeTroopClass':
       if (data.expedition) return state
       if (state.phase !== 'camp' && !(state.phase === 'draft' && state.draftConfirmed)) return state
@@ -275,7 +292,12 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
       const offers = { ...state.offers, [action.kind]: state.offers[action.kind].filter((id) => id !== action.id) }
       if (action.kind === 'officers') {
         const officer = officerById[action.id]
-        return state.gold >= officer.price ? { ...state, gold: state.gold - officer.price, roster: [...state.roster, officer.id], offers } : state
+        return state.gold >= officer.price ? { ...state, gold: state.gold - officer.price, roster: [...state.roster, officer.id], offers,
+          ...(data.expedition && {
+            initialTroops: state.initialTroops ?? Math.min(EXPEDITION_FIELD_LIMIT, state.roster.length) * DEFAULT_ASSIGNMENT,
+            troopAssignments: { ...state.troopAssignments, [officer.id]: 0 },
+          }),
+        } : state
       }
       const treasure = treasureById[action.id]
       return state.gold >= treasure.price ? { ...state, gold: state.gold - treasure.price, treasures: [...state.treasures, treasure.id], offers } : state
@@ -364,6 +386,21 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
           && save.inventory && save.equipment && save.offers
           && (save.phase !== 'battle' || save.battle?.units)) {
         if (source === 'expedition') {
+          // Preserve existing troops on migration; only new expeditions start at 1,000 per officer.
+          const legacy = save.troopRulesVersion !== 2
+          const legacyDefault = save.phase === 'draft' && !save.draftConfirmed ? DEFAULT_ASSIGNMENT : 4000
+          if (legacy) {
+            if (!(save.phase === 'draft' && !save.draftConfirmed)) {
+              save.initialTroops ??= Math.min(EXPEDITION_FIELD_LIMIT, save.roster.length) * legacyDefault
+            }
+            const assigned = save.roster.map(id => save.troopAssignments?.[id] ?? legacyDefault)
+            const deployed = save.battle?.units.filter(unit => unit.side === 'ally' && !unit.guest).map(unit => unit.hp) ?? []
+            save.troopCapacityBase = Math.min(10_000, Math.ceil(Math.max(DEFAULT_ASSIGNMENT, ...assigned, ...deployed) / TROOP_STEP) * TROOP_STEP)
+            if (save.troopAssignments) {
+              for (const id of save.roster) save.troopAssignments[id] ??= legacyDefault
+            }
+            save.troopRulesVersion = 2
+          }
           save.lineup = expeditionLineup(save.lineup, save.captain)
           if (save.phase === 'camp' && save.troopAssignments) {
             for (const [id, count] of Object.entries(save.troopAssignments)) {
@@ -385,7 +422,7 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
           delete save.troopClasses
           if (save.battle) restoreExpeditionEnemies(save.battle, expeditionCampaign.stages[save.stage - 1])
           if (!save.troopAssignments) {
-            save.troopAssignments = {}
+            save.troopAssignments = Object.fromEntries(save.roster.map(id => [id, legacy ? legacyDefault : DEFAULT_ASSIGNMENT]))
             save.inventory = { salve: 0, tonic: 0 }
             save.treasures = []
             save.equipment = {}
@@ -404,6 +441,26 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
               if (item && (item.stat === 'attack' || item.stat === 'defense')) unit[item.stat] -= item.amount
               delete unit.treasure
             }
+          }
+          for (const id of save.roster) {
+            const name = officerById[id]?.name
+            if (name && save.abilityLoadouts?.[id] && !validSevenLoadout(name, save.abilityLoadouts[id])) delete save.abilityLoadouts[id]
+          }
+          if (save.battle) {
+            for (const unit of save.battle.units) {
+              if (!sevenOfficers[unit.name]) continue
+              const existing = unit.seven
+              const origin = unit.sevenOrigin
+              prepareSevenUnit(unit, unit.side === 'ally' ? save.abilityLoadouts?.[unit.id] : undefined)
+              if (origin) unit.sevenOrigin = origin
+              if (existing && validSevenLoadout(unit.name, existing.loadout) && Array.isArray(existing.effects)
+                && existing.cooldowns && existing.daily && Number.isInteger(existing.turn) && existing.turn >= 0) {
+                unit.seven = { ...makeSevenState(unit.name, existing.loadout), ...existing }
+              }
+            }
+            resumeInitiativeBattle(save.battle)
+            const active = save.battle.units.find(unit => unit.id === save.battle!.initiative?.order[save.battle!.initiative.index])
+            if (active) beginSevenTurn(save.battle, active)
           }
           return save
         }

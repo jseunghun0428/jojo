@@ -4,7 +4,7 @@ import { campaignReducer, createCampaign, loadCampaign } from '../src/campaign.t
 import { isSoldier } from '../src/combat.ts'
 import { stageDeployment, terrains } from '../src/data.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
-import { roleFor } from '../src/unit-classes.ts'
+import { sevenRoleFor } from '../src/seven-abilities.ts'
 
 const reduce = (state, action) => campaignReducer(state, action, expeditionCampaign)
 const draft = reduce(createCampaign(true), { type: 'recommended' })
@@ -24,7 +24,7 @@ test('all 50 deployments contain only unique named officers on open cells and in
       assert.match(unit.name, /^[가-힣]+$/u)
       assert.equal(unit.enemyKind, 'officer')
       assert.equal(isSoldier(unit), false)
-      assert.equal(unit.role, roleFor(unit.name))
+      assert.equal(unit.role, sevenRoleFor(unit.name))
       assert.notEqual(terrains[stage.map[unit.y][unit.x]].moveCost, null)
       const cell = unit.x + ',' + unit.y
       assert.ok(!occupied.has(cell), stage.name + ' ' + cell)

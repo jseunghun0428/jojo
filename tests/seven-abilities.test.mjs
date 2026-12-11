@@ -1,0 +1,216 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { officers } from '../src/data.ts'
+import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
+import { expeditionCampaign } from '../src/expedition.ts'
+import { battleAttributes, initiativeQueue, movementLimit, physicalStats, playBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
+import { defaultSevenLoadout, passiveRules, sevenArtDescription, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, validSevenLoadout } from '../src/seven-abilities.ts'
+import { addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, prepareSevenUnit, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
+
+const empty = () => ({ traits: [null,null], arts: [null,null] })
+function unit(name, side, x, y=3, hp=4000) {
+  const result={id:side+'-'+name,name,side,x,y,hp,currentHP:hp,mp:0,currentMP:0,attack:0,defense:0,move:4,range:1,
+    role:'lightInfantry',captain:side==='ally',morale:40,moved:false,done:false,enemyKind:'officer'}
+  prepareSevenUnit(result,empty())
+  return result
+}
+const arena=(...units)=>({map:Array(8).fill('............'),grid:'hex',units,round:1,result:null,log:[],events:[]})
+const reduce=(state,action)=>campaignReducer(state,action,expeditionCampaign)
+const lobby=()=>reduce(reduce(createCampaign(true),{type:'recommended'}),{type:'confirmDraft'})
+const stock={salve:0,tonic:0}
+const step=(battle,action)=>playBattle(battle,stock,action).battle
+function finishOthers(battle,id) {
+  for(let limit=0;limit<20;limit++) {
+    const active=initiativeQueue(battle)[0]
+    if(!active || active.id===id) return battle
+    battle=step(battle,active.side==='enemy' ? {type:'initiative-ai',unit:active.id,day:battle.round} : {type:'wait',unit:active.id})
+  }
+  assert.fail('initiative did not advance')
+}
+
+test('every playable officer and all enemy candidates have four-class abilities and valid default slots',()=>{
+  const names=new Set([...officers.map(o=>o.name),...expeditionCampaign.stages.flatMap(s=>s.enemies.map(e=>e.name))])
+  assert.equal(names.size,130)
+  assert.deepEqual(Object.keys(sevenClasses),['shield','spear','cavalry','crossbow'])
+  for(const name of names) {
+    const officer=sevenOfficers[name]
+    assert.ok(officer,name)
+    assert.ok(passiveRules[officer.trait.rule],name)
+    assert.ok(validSevenLoadout(name,defaultSevenLoadout(name)),name)
+    assert.ok([1,2].includes(officer.art.cooldown),name)
+    assert.ok(!sevenArtDescription(officer.art).includes('기력'))
+  }
+  for(const art of Object.values(subArts)) assert.ok([1,2].includes(art.cooldown))
+})
+
+test('sub slots support removal, reject duplicates and class mismatch, and lock during combat',()=>{
+  let state=lobby(), id=state.lineup[0]
+  const removed={traits:[null,'medicine'],arts:['heal',null]}
+  state=reduce(state,{type:'abilityLoadout',id,loadout:removed})
+  assert.deepEqual(state.abilityLoadouts[id],removed)
+  for(const invalid of [
+    {traits:['medicine','medicine'],arts:['heal',null]},
+    {traits:[null,null],arts:['heal','heal']},
+    {traits:[null,null],arts:['charge',null]},
+    {traits:['__proto__',null],arts:[null,null]},
+  ]) assert.equal(reduce(state,{type:'abilityLoadout',id,loadout:invalid}),state)
+  const battle=reduce(state,{type:'deploy'})
+  assert.deepEqual(battle.battle.units.find(u=>u.id===id).seven.loadout,removed)
+  assert.equal(reduce(battle,{type:'abilityLoadout',id,loadout:empty()}),battle)
+})
+
+test('new battles remove old arts and energy, give enemies individual stats, and separate shield defense',()=>{
+  const state=reduce(lobby(),{type:'deploy'})
+  for(const u of state.battle.units) { assert.equal(u.mp,0); assert.deepEqual(warArtsFor(u),[]); assert.equal(sevenArts(u.name,u.seven).length,3) }
+  const enemy=state.battle.units.find(u=>u.side==='enemy')
+  assert.notDeepEqual(battleAttributes(enemy).slice(0,3),[75,70,75])
+  const shield=unit('조조','ally',1), spear=unit('관우','enemy',2)
+  // Same leadership and troops are achieved using a clone with another class identity.
+  const sameShield={...shield,name:'조조'},sameSpear={...shield,name:'관우'}
+  assert.ok(physicalStats(sameShield).defense>physicalStats(sameSpear).defense)
+  for(const action of [{type:'fire',unit:shield.id,target:spear.id},{type:'warArt',unit:shield.id,target:spear.id,art:'blaze'},
+    {type:'item',unit:shield.id,item:'salve'},{type:'extinguish',unit:shield.id,target:shield}]) {
+    const b=arena(shield,spear); assert.equal(step(b,action),b)
+  }
+})
+
+test('cooldowns advance once per owner turn, independently; CD1 next turn and CD2 after one gap',()=>{
+  for(const [art,expected] of [['thrust',0],[signatureId('관우'),1]]) {
+    const a=unit('관우','ally',1),b=unit('등무','enemy',2,3,8000)
+    a.seven.loadout.arts=['thrust','sweep']
+    let battle=startInitiativeBattle(arena(a,b))
+    assert.equal(initiativeQueue(battle)[0].id,a.id)
+    battle=step(battle,{type:'sevenArt',unit:a.id,art,target:{x:b.x,y:b.y}})
+    assert.equal(battle.units[0].seven.cooldowns[art],art==='thrust' ? 1 : 2)
+    battle=finishOthers(battle,a.id)
+    assert.equal(battle.units[0].seven.cooldowns[art],expected)
+    const before=JSON.stringify(battle.units[0].seven)
+    beginSevenTurn(battle,battle.units[0])
+    assert.equal(JSON.stringify(battle.units[0].seven),before)
+    assert.equal(battle.units[0].seven.cooldowns.sweep,undefined)
+    if(expected) {
+      assert.equal(step(battle,{type:'sevenArt',unit:a.id,art,target:{x:b.x,y:b.y}}),battle)
+      battle=step(battle,{type:'wait',unit:a.id}); battle=finishOthers(battle,a.id)
+      assert.equal(battle.units[0].seven.cooldowns[art],0)
+    }
+  }
+})
+
+test('new damage multipliers do not inherit legacy force-difference multiplication',()=>{
+  const source=unit('여포','ally',1),target=unit('등무','enemy',2),battle=arena(source,target)
+  const normal=sevenDamage(battle,source,target,{school:'physical'})
+  const art=sevenDamage(battle,source,target,{school:'physical',power:150,artId:'test'})
+  assert.ok(Math.abs(art-normal*1.5)<=1)
+  assert.ok(battleAttributes(source)[0]>battleAttributes(target)[0]+20)
+})
+
+test('art previews match actual damage, including conditional, multi-hit and area signatures',()=>{
+  for(const name of ['관우','곽가','하후연','장비','주유','육손','법정','허저']) {
+    const source=unit(name,'ally',2),targets=[unit('등무','enemy',3),unit('정원지','enemy',4),unit('고승','enemy',3,4)]
+    const battle=arena(source,...targets),id=signatureId(name),aim={x:3,y:3}
+    const before=JSON.stringify(battle), preview=sevenArtPreview(battle,source,id,aim)
+    assert.ok(preview.length,name)
+    assert.equal(JSON.stringify(battle),before,'preview must not mutate live state')
+    assert.ok(useSevenArt(battle,source,id,aim),name)
+    for(const row of preview) assert.equal(row.damage,4000-battle.units.find(u=>u.id===row.target.id).currentHP,name)
+  }
+})
+
+test('area arts cap targets at three including fire placement',()=>{
+  const source=unit('주유','ally',1),enemies=[unit('등무','enemy',3),unit('정원지','enemy',4),unit('고승','enemy',3,4),unit('팽탈','enemy',2),unit('한충','enemy',3,2)]
+  const battle=arena(source,...enemies),id=signatureId(source.name),aim={x:3,y:3}
+  assert.equal(sevenArtArea(battle,source,id,aim).length,3)
+  assert.ok(useSevenArt(battle,source,id,aim))
+  assert.equal(enemies.filter(u=>u.currentHP<4000).length,3)
+  assert.equal(battle.burning.length,3)
+})
+
+test('healing cannot resurrect or refill the casualty budget with multiple healers',()=>{
+  const a=unit('유비','ally',1),b=unit('노숙','ally',2),c=unit('장각','ally',3)
+  a.seven.loadout.traits=['medicine',null]
+  const battle=arena(a,b,c,unit('등무','enemy',9))
+  c.currentHP=400
+  for(let i=0;i<20;i++) { healSeven(battle,a,c,8); healSeven(battle,b,c,8) }
+  assert.equal(c.seven.healed,800); assert.equal(c.currentHP,1200)
+  c.currentHP=0; assert.equal(healSeven(battle,a,c,100),0)
+  assert.equal(c.currentHP,0)
+})
+
+test('stacked reductions cap at 35%, protection cannot recurse, and fatal survival fires once',()=>{
+  const source=unit('정원지','enemy',2),target=unit('손책','ally',3),friend=unit('조홍','ally',4)
+  const battle=arena(source,target,friend)
+  target.currentHP=1000
+  const base=sevenDamage(battle,source,target,{normal:true})
+  target.seven.loadout.traits=['iron','grit']; friend.seven.loadout.traits=['aide',null]
+  addSevenEffect(battle,target,target,'guard',30)
+  const reduced=sevenDamage(battle,source,target,{normal:true})
+  assert.ok(Math.abs(reduced-Math.floor(base*.65))<=1)
+  addSevenEffect(battle,friend,target,'protect',30); addSevenEffect(battle,target,friend,'protect',30)
+  sevenHit(battle,source,target,1000)
+  assert.equal(target.currentHP,300); assert.equal(friend.currentHP,3700)
+  const immortal=unit('주태','ally',5); battle.units.push(immortal)
+  sevenHit(battle,source,immortal,99999); assert.equal(immortal.currentHP,1)
+  sevenHit(battle,source,immortal,99999); assert.equal(immortal.currentHP,0)
+})
+
+test('one-turn root expires at owner action end and grants one owner turn of immunity',()=>{
+  const a=unit('문빙','enemy',1),b=unit('손책','ally',2),battle=arena(a,b)
+  addSevenEffect(battle,a,b,'pin',1)
+  assert.equal(movementLimit(b),0)
+  beginSevenTurn(battle,b); finishSevenTurn(battle,b)
+  assert.equal(sevenEffect(b,'pin'),0)
+  addSevenEffect(battle,a,b,'pin',1); assert.equal(sevenEffect(b,'pin'),0)
+  battle.round++; beginSevenTurn(battle,b); finishSevenTurn(battle,b)
+  addSevenEffect(battle,a,b,'pin',1); assert.equal(sevenEffect(b,'pin'),0)
+  battle.round++; beginSevenTurn(battle,b)
+  addSevenEffect(battle,a,b,'pin',1); assert.equal(sevenEffect(b,'pin'),1)
+})
+
+test('enemy initiative uses equipped arts and reducer leaves the previous nested state untouched',()=>{
+  const a=unit('조인','ally',2),b=unit('여포','enemy',3),battle=arena(a,b)
+  battle.initiative={order:[b.id,a.id],index:0}; beginSevenTurn(battle,b)
+  const before=JSON.stringify(battle)
+  const next=step(battle,{type:'initiative-ai',unit:b.id,day:1})
+  assert.notEqual(next,battle); assert.equal(JSON.stringify(battle),before)
+  assert.ok(next.log.some(s=>s.includes('사용')))
+  assert.ok(Object.values(next.units.find(u=>u.id===b.id).seven.cooldowns).some(n=>n>0))
+})
+
+test('charges cannot cross blocked routes, breakthrough keeps distinct positions, and traps commit movement',()=>{
+  const source=unit('조운','ally',1),a=unit('등무','enemy',2),b=unit('정원지','enemy',3)
+  const battle=arena(source,a,b),id=signatureId('조운')
+  assert.ok(useSevenArt(battle,source,id,{x:3,y:3}))
+  assert.equal(source.x,4)
+  assert.equal(new Set(battle.units.map(u=>u.x+','+u.y)).size,3)
+  assert.ok(a.currentHP<4000 && b.currentHP<4000)
+  const blocked=arena(unit('장료','ally',0,0),unit('등무','enemy',2,0))
+  blocked.map=['.W.']
+  assert.deepEqual(sevenArtTargets(blocked,blocked.units[0],signatureId('장료')),[])
+  const trapped=arena(unit('관우','ally',1),unit('정욱','enemy',6))
+  trapped.sevenTraps=[{x:2,y:3,source:trapped.units[1].id,side:'enemy'}]
+  const next=step(trapped,{type:'move',unit:trapped.units[0].id,to:{x:2,y:3}})
+  assert.ok(next.units[0].currentHP<4000)
+  assert.equal(next.pendingMove,undefined)
+  assert.equal(next.sevenTraps.length,0)
+  assert.equal(step(next,{type:'cancel-move',unit:next.units[0].id}),next)
+  assert.equal(trapped.sevenTraps.length,1,'previous state must retain its trap')
+})
+
+test('saves preserve cooldowns, effects, healing budget and slots; legacy battles migrate in place',t=>{
+  const storage=new Map(), previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+  t.after(()=>{if(previous) Object.defineProperty(globalThis,'localStorage',previous); else delete globalThis.localStorage})
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}})
+  const state=reduce(lobby(),{type:'deploy'}),active=initiativeQueue(state.battle)[0]
+  active.seven.cooldowns[signatureId(active.name)]=2; active.seven.healed=123
+  addSevenEffect(state.battle,active,active,'guard',15)
+  const expected=structuredClone(active.seven)
+  saveCampaign(state,'expedition')
+  assert.deepEqual(loadCampaign('expedition').battle.units.find(u=>u.id===active.id).seven,expected)
+  for(const u of state.battle.units) delete u.seven
+  const hp=state.battle.units.map(u=>u.currentHP), positions=state.battle.units.map(u=>[u.x,u.y])
+  saveCampaign(state,'expedition')
+  const migrated=loadCampaign('expedition')
+  assert.deepEqual(migrated.battle.units.map(u=>u.currentHP),hp)
+  assert.deepEqual(migrated.battle.units.map(u=>[u.x,u.y]),positions)
+  assert.ok(migrated.battle.units.every(u=>u.seven && u.mp===0))
+})

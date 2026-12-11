@@ -283,7 +283,7 @@ export default function BattleMap(props: MapProps) {
             if (expedition) {
               this.load.image('expedition-terrain', terrainAtlasUrl)
             }
-            if (import.meta.env.DEV) this.load.image(FIRE_TERRAIN_TEXTURE, '/jo-game/fire-terrain.bmp')
+            if (import.meta.env.DEV && !expedition) this.load.image(FIRE_TERRAIN_TEXTURE, '/jo-game/fire-terrain.bmp')
           },
           create(this: Phaser.Scene) {
             this.cameras.main.setZoom(renderScale).setOrigin(0, 0)
@@ -672,7 +672,7 @@ export default function BattleMap(props: MapProps) {
                 const color = unit.id === selected ? '#ffe1a0' : unit.side === 'ally' ? '#d2f4ff' : '#ffc7b8'
                 const className = kind ? (expedition ? expeditionTroopClasses[expeditionTroopFor(unit.role)] : troopClasses[kind]) : '분류 보류'
                 label.hp.setText(String(unit.currentHP)).setPosition(x + TILE - 3, y + 55).setColor(color).setVisible(true)
-                label.className.setText(className).setScale(1)
+                label.className.setText(`${unit.name} ${className}`).setScale(1)
                   .setPosition(x + 3, y + 55).setColor(color).setVisible(true)
                 const availableWidth = TILE - 8 - label.hp.width
                 label.className.setScale(Math.min(1, availableWidth / label.className.width), 1)

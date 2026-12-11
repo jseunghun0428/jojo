@@ -12,6 +12,9 @@ import { TACTIC_ENERGY_COST, warArtEnergyCost, warArts } from './war-arts.ts'
 import type { BattleElement, WarArtId } from './war-arts.ts'
 import { gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
 import type { Grid } from './grid.ts'
+import { beginSevenTurn, finishSevenTurn, sevenAfterAttack, sevenAI, sevenDamage, sevenEffect, sevenHit, sevenMorale, sevenMovement, sevenPhysicalStats, sevenTravelCost, useSevenArt, walkSeven } from './seven-combat.ts'
+import { sevenClasses, sevenOfficers } from './seven-abilities.ts'
+import type { SevenState } from './seven-abilities.ts'
 
 export { gridDistance as distance, validCell } from './grid.ts'
 
@@ -34,6 +37,8 @@ export type BattleImpact = BattleHit & { facing: Facing }
 export type BattleEvent = { move: UnitMovement } | { impact: BattleImpact; additionalImpacts?: BattleHit[] } | { turn: 'enemy' }
 
 export type Unit = Point & Stats & {
+  seven?: SevenState
+  sevenOrigin?: Point
   morale?: number; fieldAttack?: number; fieldDefense?: number
   id: string; name: string; role: Role; side: 'ally' | 'enemy'; captain: boolean;
   troopClass?: TroopClass
@@ -51,6 +56,7 @@ export type Unit = Point & Stats & {
   behavior?: number
 }
 export type Battle = {
+  sevenTraps?: (Point & { source: string; side: Unit['side'] })[]
   map: readonly string[]; units: Unit[]; round: number; result: 'win' | 'loss' | null; log: string[]
   stageName?: string
   grid?: Grid
@@ -67,6 +73,7 @@ export type Battle = {
   structureHP?: Record<string, number>
 }
 export type BattleAction =
+  | { type: 'sevenArt'; unit: string; art: string; target: Point }
   | { type: 'move'; unit: string; to: Point }
   | { type: 'cancel-move'; unit: string }
   | { type: 'attack' | 'fire'; unit: string; target: string }
@@ -162,7 +169,8 @@ export function newBattle(stage: Stage, lineup: string[], captain: string, equip
   return battle
 }
 
-export function movementCost(map: readonly string[], point: Point, unit?: Pick<Unit, 'jo'>) {
+export function movementCost(map: readonly string[], point: Point, unit?: Pick<Unit, 'jo'> & Partial<Unit>): number | null {
+  if (unit?.seven) return sevenTravelCost(map, point, unit as Unit)
   const original = joTerrainId(map, point)
   if (original !== undefined) {
     const cost = unit?.jo?.terrain[30 + original] ?? 1
@@ -197,7 +205,7 @@ function travelCost(battle: Battle, unit: Unit, from: Point, to: Point) {
   return intoWater || crossing(battle, to) ? 1 : movementCost(battle.map, to, unit)
 }
 
-function reachable(battle: Battle, unit: Unit, limit: number) {
+export function reachable(battle: Battle, unit: Unit, limit: number) {
   const start = { x: unit.x, y: unit.y, cost: 0, from: null as string | null, occupied: false }
   const cells = new Map([[key(start), start]])
   const others = battle.units.filter((other) => other !== unit && other.currentHP > 0)
@@ -222,6 +230,7 @@ function reachable(battle: Battle, unit: Unit, limit: number) {
 }
 
 export function movementLimit(unit: Unit) {
+  if (unit.seven) return sevenMovement(unit)
   const kind = unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
   if (kind === 'cavalry') return 6
   if (kind === 'infantry' || kind === 'ranged') return 5
@@ -243,6 +252,10 @@ function hexRangedArtReach(origin: Point, point: Point, steps: number, longShot 
 }
 
 function withinRange(unit: Unit, point: Point, fire: boolean, grid?: Grid, origin: Point = unit) {
+  if (unit.seven) {
+    const distance = gridDistance(origin, point, grid)
+    return !fire && distance > 0 && distance <= sevenClasses[sevenOfficers[unit.name].troop].range
+  }
   const kind = fire ? undefined : unit.afloat ? 'ranged' : unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
   const steps = gridDistance(origin, point, grid)
   if (grid === 'hex') {
@@ -276,6 +289,7 @@ export function attackCells(unit: Unit, fire = false, map?: readonly string[], g
 export const hasTactics = (unit: Unit) => unit.jo?.hasTactics ?? roles[unit.role].group === '문관계'
 
 export function canAttack(attacker: Unit, target: Unit, fire = false, grid?: Grid) {
+  if (attacker.seven && fire) return false
   if (attacker.confusedUntil !== undefined) return false
   if (attacker.currentHP <= 0 || target.currentHP <= 0 || attacker.side === target.side || attacker.done) return false
   if (fire && (!hasTactics(attacker) || attacker.currentMP < TACTIC_ENERGY_COST)) return false
@@ -324,6 +338,7 @@ export function attributesOf({ name, jo, soldier, player = false }: { name: stri
 }
 
 export function battleAttributes(unit: Unit) {
+  if (unit.seven && sevenOfficers[unit.name]?.stats) return sevenOfficers[unit.name].stats!
   return attributesOf({ ...unit, soldier: isSoldier(unit), player: unit.side === 'ally' && !unit.guest })
 }
 
@@ -345,6 +360,7 @@ export function extinguishCells(battle: Battle, unit: Unit): Point[] {
 const standardTroopRole = { infantry: 'lightInfantry', cavalry: 'lightCavalry', ranged: 'crossbowman' } as const
 
 export function physicalStats(unit: Unit) {
+  if (unit.seven) return sevenPhysicalStats(unit)
   const [, , leadership] = battleAttributes(unit)
   const troop = unit.afloat ? 'ranged' : unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
   const role = unit.morale !== undefined && !unit.afloat && (expeditionTroopFor(unit.role) === 'infantry' || expeditionTroopFor(unit.role) === 'shield')
@@ -375,10 +391,16 @@ function hitRate(ratio: number) {
 }
 
 function canCounter(defender: Unit, attacker: Unit, grid?: Grid) {
+  if (defender.seven && sevenEffect(defender, 'noCounter')) return false
   return defender.confusedUntil === undefined && defender.currentHP > 0 && attacker.currentHP > 0 && withinRange(defender, attacker, false, grid)
 }
 
 export function forecastAttack(battle: Battle, attacker: Unit, target: Unit, kind: BattleImpact['kind'] = 'attack', artPercent?: number) {
+  if (attacker.seven && target.seven) return {
+    hit: 100,
+    damage: sevenDamage(battle, attacker, target, { normal: kind === 'attack' && artPercent === undefined, counter: kind === 'counter', power: artPercent ?? 100 }),
+    counter: kind === 'attack' && canCounter(target, attacker, battle.grid),
+  }
   const [, intelligence] = battleAttributes(attacker)
   const [, resistance] = battleAttributes(target)
   if (kind === 'fire') {
@@ -430,8 +452,9 @@ export function troopArtDamage(normalDamage: number, source: Unit, target: Unit,
 function resolveImpact(battle: Battle, source: Unit, recipient: Unit, kind: BattleHit['kind'], roll: () => number, art?: ImpactArt): BattleHit {
   const prediction = forecastAttack(battle, source, recipient, kind, art?.percent)
   const blocked = art?.direct === undefined && roll() >= prediction.hit
-  const damage = blocked ? 0 : art?.direct ?? prediction.damage
-  damageUnit(recipient, damage)
+  let damage = blocked ? 0 : art?.direct ?? prediction.damage
+  if (recipient.seven) damage = sevenHit(battle, source, recipient, damage, kind === 'counter')
+  else damageUnit(recipient, damage)
   const label = art?.name ?? (kind === 'counter' ? '반격' : kind === 'fire' ? '화계' : '공격')
   const outcome = blocked ? (kind === 'fire' ? '책략 실패' : '방어') : `${damage} 피해`
   note(battle, `${source.name} → ${recipient.name} · ${label} · ${outcome}${recipient.currentHP ? '' : ' · 격파'}`)
@@ -472,19 +495,23 @@ function strike(battle: Battle, attacker: Unit, target: Unit, fire: boolean, rol
     const partner = linkedAlly(battle, attacker, target)
     applyImpact(battle, attacker, target, 'attack', roll)
     if (partner && target.currentHP > 0) {
-      const direct = Math.max(1, Math.floor(forecastAttack(battle, partner, target).damage * 0.65))
+      const direct = Math.max(1, Math.floor((partner.seven ? sevenDamage(battle, partner, target, { normal: true, linked: true }) : forecastAttack(battle, partner, target).damage) * 0.65))
       applyImpact(battle, partner, target, 'attack', roll, { name: '연계 공격', direct })
-      attacker.morale! -= 20
+      if (attacker.seven) sevenMorale(battle, attacker, -20)
+      else attacker.morale! -= 20
     }
+    if (attacker.seven) sevenAfterAttack(battle, attacker, target)
     if (canCounter(target, attacker, battle.grid)) applyImpact(battle, target, attacker, 'counter', roll)
   }
-  if (attacker.morale !== undefined) attacker.morale = Math.min(100, attacker.morale + 12)
+  if (attacker.seven) sevenMorale(battle, attacker, 12)
+  else if (attacker.morale !== undefined) attacker.morale = Math.min(100, attacker.morale + 12)
   updateResult(battle)
 }
 
 const basicTactics = (Object.keys(warArts) as WarArtId[]).filter((id) => 'tactic' in warArts[id] && id !== 'heal')
 
 export function warArtsFor(unit: Unit) {
+  if (unit.seven) return []
   const officer = officerById[unit.id]
   if (!officer || unit.side !== 'ally' || unit.guest) return []
   const troop = unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
@@ -803,9 +830,13 @@ function useWarArt(battle: Battle, unit: Unit, target: Unit, id: WarArtId, roll:
 }
 
 function followPath(battle: Battle, unit: Unit, path: Point[]) {
+  const start = { x: unit.x, y: unit.y }
+  if (unit.seven) {
+    path = walkSeven(battle, unit, path)
+    unit.seven.moved += path.length
+  }
   const end = path.at(-1)
   if (!end) return
-  const start = { x: unit.x, y: unit.y }
   unit.facing = facingBetween(path.at(-2) ?? start, end, battle.grid)
   unit.x = end.x
   unit.y = end.y
@@ -818,6 +849,7 @@ function automatedTurn(battle: Battle, units: Unit[], roll: () => number) {
     if (unit.currentHP <= 0) continue
     const opponents = battle.units.filter((target) => target.side !== unit.side && target.currentHP > 0)
     unit.done = false
+    if (unit.seven && sevenAI(battle, unit)) { updateResult(battle); if (battle.result) return; continue }
     const move = movementLimit(unit)
     const limit = unit.behavior === 2 || (unit.pinnedUntil ?? 0) >= battle.round ? 0 : unit.behavior === 0 ? move : Infinity
     const positions = reachable(battle, unit, limit)
@@ -836,6 +868,8 @@ function automatedTurn(battle: Battle, units: Unit[], roll: () => number) {
     const steps = path.filter((point) => reachableCells.has(key(point)))
     while (steps.length && unitAt(battle, steps[steps.length - 1])) steps.pop()
     followPath(battle, unit, steps)
+    if (unit.seven && unit.currentHP <= 0) { updateResult(battle); if (battle.result) return; continue }
+    if (unit.seven && sevenAI(battle, unit)) { updateResult(battle); if (battle.result) return; continue }
     if (canAttack(unit, plan.target, false, battle.grid)) strike(battle, unit, plan.target, false, roll)
     if (battle.result) return
   }
@@ -849,8 +883,13 @@ function expireStatus(units: Unit[], round: number) {
 }
 
 function burnUnit(battle: Battle, unit: Unit) {
-  const damage = Math.max(1, Math.floor(unit.hp / 20))
-  damageUnit(unit, damage)
+  let damage = Math.max(1, Math.floor(unit.hp / 20))
+  if (unit.seven) {
+    if (unit.seven.loadout.traits.includes('fireproof')) damage = Math.floor(damage * .75)
+    const source = battle.units.find(u => u.id === battle.burning?.find(p => key(p) === key(unit))?.source)
+    if (source?.seven && sevenOfficers[source.name].trait.rule === 'fire') damage = Math.floor(damage * 1.15)
+    sevenHit(battle, source, unit, damage, true)
+  } else damageUnit(unit, damage)
   note(battle, `${unit.name} · 화재로 ${damage} 피해`)
 }
 
@@ -887,7 +926,9 @@ function nextDay(battle: Battle) {
   for (const unit of battle.units) {
     unit.moved = false
     unit.done = false
-    if (unit.morale !== undefined) unit.morale = Math.min(100, unit.morale + 8)
+    if (unit.seven) unit.seven.moved = 0
+    if (unit.seven) sevenMorale(battle, unit, 8)
+    else if (unit.morale !== undefined) unit.morale = Math.min(100, unit.morale + 8)
   }
   if (battle.reinforcements?.length) {
     const available = battle.reinforcements.filter((unit) => validCell(unit, battle.map) && !unitAt(battle, unit))
@@ -901,7 +942,8 @@ function initiativeOrder(battle: Battle) {
   return battle.units.filter(({ currentHP, done }) => currentHP > 0 && !done).map((unit) => {
     const leadership = battleAttributes(unit)[2]
     const troop = unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
-    const bonus = troop === 'cavalry' ? 20 : troop === 'infantry' ? 10 : 0
+    const bonus = unit.seven ? sevenClasses[sevenOfficers[unit.name].troop].initiative + (unit.seven.loadout.traits.includes('haste') ? 8 : 0)
+      : troop === 'cavalry' ? 20 : troop === 'infantry' ? 10 : 0
     return { id: unit.id, leadership, score: leadership + bonus }
   }).sort((a, b) => b.score - a.score || b.leadership - a.leadership).map(({ id }) => id)
 }
@@ -925,6 +967,7 @@ function beginInitiativeTurn(battle: Battle) {
       delete queue.skipAlliedFire
     }
     const unit = battle.units.find(({ id, currentHP }) => id === queue.order[queue.index] && currentHP > 0)
+    if (unit?.seven) beginSevenTurn(battle, unit)
     if (unit && (!queue.skipAlliedFire || unit.side === 'enemy') && battle.burning?.some((tile) => key(tile) === key(unit))) {
       burnUnit(battle, unit)
       updateResult(battle)
@@ -957,7 +1000,8 @@ export function resumeInitiativeBattle(battle: Battle) {
   beginInitiativeTurn(battle)
 }
 
-function finishInitiativeTurn(battle: Battle, unit: Unit) {
+function finishInitiativeTurn(battle: Battle, unit: Unit, waited = false) {
+  if (unit.seven) finishSevenTurn(battle, unit, waited)
   if (!battle.initiative || battle.result) return
   expireStatus([unit], battle.round)
   battle.initiative.index++
@@ -976,7 +1020,10 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
   if (initiative && (action.type === 'end' || action.unit !== initiative.order[initiative.index])) return unchanged
   const pending = previous.pendingMove
   if (pending && (action.type === 'end' || action.unit !== pending.unit)) return unchanged
-  const battle: Battle = { ...previous, units: previous.units.map((unit) => ({ ...unit })), events: [] }
+  const battle: Battle = { ...previous, units: previous.units.map((unit) => ({ ...unit, ...(unit.seven && { seven: {
+    ...unit.seven, loadout: { traits: [...unit.seven.loadout.traits], arts: [...unit.seven.loadout.arts] },
+    cooldowns: { ...unit.seven.cooldowns }, effects: unit.seven.effects.map(effect => ({ ...effect })), daily: { ...unit.seven.daily },
+  } }) })), events: [] }
   if (initiative) battle.initiative = { ...initiative }
   let inventory = stock
   if (action.type === 'end') {
@@ -985,6 +1032,7 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
   }
   const unit = battle.units.find(({ id }) => id === action.unit)
   if (!unit || unit.done || unit.currentHP <= 0) return unchanged
+  if (unit.seven && ['fire', 'warArt', 'extinguish', 'item'].includes(action.type)) return unchanged
   const player = unit.side === 'ally' && !unit.guest
   if (action.type === 'initiative-ai') {
     if (!initiative || player || pending || action.day !== battle.round) return unchanged
@@ -1002,6 +1050,7 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
       battle.pendingMove = { unit: unit.id, origin: { x: unit.x, y: unit.y }, facing: unit.facing }
       followPath(battle, unit, path)
       unit.moved = true
+      if (unit.seven) updateResult(battle)
       break
     }
     case 'cancel-move':
@@ -1011,6 +1060,7 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
       if (pending.facing) unit.facing = pending.facing
       else delete unit.facing
       unit.moved = false
+      if (unit.seven) unit.seven.moved = 0
       delete battle.pendingMove
       break
     case 'attack':
@@ -1018,6 +1068,11 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
       const target = battle.units.find(({ id }) => id === action.target)
       if (!target || !canAttack(unit, target, action.type === 'fire', battle.grid)) return unchanged
       strike(battle, unit, target, action.type === 'fire', roll)
+      break
+    }
+    case 'sevenArt': {
+      if (!unit.seven || !useSevenArt(battle, unit, action.art, action.target)) return unchanged
+      updateResult(battle)
       break
     }
     case 'warArt': {
@@ -1067,7 +1122,7 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
   }
   if (unit.done) {
     delete battle.pendingMove
-    finishInitiativeTurn(battle, unit)
+    finishInitiativeTurn(battle, unit, action.type === 'wait')
   }
   return { battle, inventory }
 }
