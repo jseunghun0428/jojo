@@ -6,7 +6,7 @@ import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../
 import { expeditionCampaign } from '../src/expedition.ts'
 import { battleAttributes, forecastAttack, initiativeQueue, movementLimit, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
 import { defaultSevenLoadout, passiveRules, sevenArtDescription, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
-import { addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
+import { addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, lateBattleMultiplier, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
 
 const empty = () => ({ traits: [null,null], arts: [null,null] })
 function unit(name, side, x, y=3, hp=4000) {
@@ -525,4 +525,60 @@ test('fire ticks credit the caster, extinguish removes tiles, blocked pushes inc
   assert.equal(t.x,3)
   assert.equal(p.stats.physical,preview.damage)
   assert.equal(t.stats.received,p.stats.physical)
+})
+
+test('only the 16 late regular stages accelerate, starting on day eight',()=>{
+  const stages=[]
+  for(const stage of expeditionCampaign.stages) {
+    const state=stage.number===1 ? lobby() : {...lobby(),phase:'camp',stage:stage.number-1}
+    const {battle}=reduce(state,{type:'deploy'})
+    const applies=stage.number>30 && stage.number%5!==0
+    if(battle.lateBattle) stages.push(stage.number)
+    for(const [round,factor] of [[1,1],[7,1],[8,1.7],[9,2.4],[10,3.1],[11,3.5],[30,3.5]]) {
+      battle.round=round
+      assert.equal(lateBattleMultiplier(battle),applies ? factor : 1,stage.name)
+    }
+  }
+  assert.equal(stages.length,16)
+})
+
+test('late battle tempo is symmetric, forecasts agree, and healing and residual fire stay fixed',()=>{
+  const a=unit('관우','ally',2),b=unit('관우','enemy',3)
+  const battle=arena(a,b)
+  battle.round=11
+  const contexts=[{normal:true},{counter:true},{artId:'strike',school:'physical'},{artId:'fire',school:'strategy'}]
+  for(const ctx of contexts){
+    const base=sevenDamage(battle,a,b,ctx)
+    const late={...battle,lateBattle:true}
+    const boosted=sevenDamage(late,a,b,ctx)
+    assert.ok(Math.abs(boosted-base*3.5)<4)
+    assert.equal(boosted,sevenDamage(late,b,a,ctx))
+    assert.equal(sevenDamage({...late,objectives:[b.name]},a,b,ctx),base)
+  }
+  battle.lateBattle=true
+  const prediction=forecastAttack(battle,a,b)
+  assert.equal(step(battle,{type:'attack',unit:a.id,target:b.id}).units[1].stats.received,prediction.damage)
+  a.currentHP=3000
+  assert.equal(healSeven(battle,a,a,10),400)
+  battle.initiative={order:[a.id,b.id],index:0}
+  battle.burning=[{x:b.x,y:b.y,round:11,source:a.id}]
+  assert.equal(step(battle,{type:'wait',unit:a.id}).units[0].stats.fire,200)
+})
+
+test('late battle pace survives saves and old in-progress battles keep their original rules',t=>{
+  const storage=new Map(), previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+  t.after(()=>{if(previous) Object.defineProperty(globalThis,'localStorage',previous); else delete globalThis.localStorage})
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}})
+  const state=reduce({...lobby(),phase:'camp',stage:30},{type:'deploy'})
+  state.battle.round=9
+  saveCampaign(state,'expedition')
+  assert.equal(lateBattleMultiplier(loadCampaign('expedition').battle),2.4)
+  delete state.battle.lateBattle
+  saveCampaign(state,'expedition')
+  const old=loadCampaign('expedition')
+  assert.equal(lateBattleMultiplier(old.battle),1)
+  old.battle.result='loss'
+  const retry=reduce(old,{type:'retry'})
+  assert.equal(retry.battle.lateBattle,true)
+  assert.equal(lateBattleMultiplier(retry.battle),1)
 })

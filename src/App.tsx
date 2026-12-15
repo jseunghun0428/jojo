@@ -25,11 +25,11 @@ import { campaignWithStages, loadStageCatalog, loadStageSources } from './stage-
 import type { StageEntry } from './stage-library.ts'
 import type { ItemId, Point } from './data.ts'
 import { ExpeditionTitle } from './ExpeditionTitle.tsx'
-import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, expeditionCampaign, enemyResearchFor, TROOP_LIMIT, troopBudget, troopCapacity } from './expedition.ts'
+import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, expeditionCampaign, isLateRegularStage, enemyResearchFor, TROOP_LIMIT, troopBudget, troopCapacity } from './expedition.ts'
 import { studies, studyIds, studyCost, recruitCounts, recruitCost } from './research.ts'
 import { moraleBand, defaultSevenLoadout, passiveRules, sevenArtDescription, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
 import type { SevenClass, SevenLoadout } from './seven-abilities.ts'
-import { sevenArtArea, sevenArtPreview, sevenArtTargets } from './seven-combat.ts'
+import { lateBattleFactors, lateBattleMultiplier, lateBattleStart, sevenArtArea, sevenArtPreview, sevenArtTargets } from './seven-combat.ts'
 
 type ScreenProps = { state: Campaign; dispatch: Dispatch<Action>; data: CampaignData }
 type TroopFilterValue = TroopClass | "shield" | ""
@@ -493,6 +493,9 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       </div>
       <div className="battle-counts">
         {data.expedition && <span>{objective}</span>}
+        {battle.lateBattle && <strong title="일반 공격·반격·전법에 양측 동일 적용. 지형 화재와 회복은 그대로 유지됩니다.">
+          {battle.round < lateBattleStart ? `${lateBattleStart}일째부터 양측 피해 증가` : `양측 공격 피해 ×${lateBattleMultiplier(battle).toFixed(1)}`}
+        </strong>}
         <span>{battle.initiative ? `${battle.round}일째` : `${battle.round}턴`} · {battle.result ? '전투 종료'
           : acting ? `${acting.name} 행동` : turnTransition?.startsWith('enemy') ? (guestPhase ? '우군 차례' : '상대 차례') : '아군 차례'}</span>
         <span>아군 {allies.length} / 적군 {enemies.length}</span>
@@ -672,6 +675,7 @@ function Camp({ state, dispatch, data }: ScreenProps) {
     {troops && <section className="troop-budget" aria-label="병력 배치 현황">
       <strong>총병력 {troops.total.toLocaleString('ko-KR')}명</strong>
       <span aria-live="polite">출전 {troops.assigned.toLocaleString('ko-KR')}명 · 예비 {troops.reserve.toLocaleString('ko-KR')}명</span>
+      {nextStage && isLateRegularStage(nextStage) && <small>후반 일반전 · {lateBattleStart}일째부터 양측의 일반 공격·반격·전법 피해가 {lateBattleFactors.join('배 → ')}배로 증가한 뒤 유지됩니다.</small>}
       {nextStage?.expedition && <small>다음 전장 적군 연구 · {researchSummary(enemyResearchFor(nextStage))}</small>}
       <small>모든 장수의 배치 상한 {troopCapacity(state).toLocaleString('ko-KR')}명 · 100명 단위 배치. 군제 개혁은 상한만 늘리며, 실제 병력은 예비에서 채웁니다. 장수 영입 시 병력은 추가되지 않습니다.</small>
     </section>}

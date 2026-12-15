@@ -59,6 +59,7 @@ export type Unit = Point & Stats & {
   behavior?: number
 }
 export type Battle = {
+  lateBattle?: boolean
   research?: Research
   enemyResearch?: Research
   sevenTraps?: (Point & { source: string; side: Unit['side'] })[]

@@ -10,6 +10,8 @@ import { studies, studyCost, recruitCounts, recruitCost } from '../src/research.
 
 // Reproduce the pre-tuning baseline in this process only.
 if(process.argv.includes('--baseline')) Object.assign(sevenClasses.shield,{attack:13,defense:12})
+// --baseline predates both the shield change and the late battle adjustment.
+const originalPace=process.argv.includes('--baseline') || process.argv.includes('--pre-late')
 const reduce=(state,action)=>campaignReducer(state,action,expeditionCampaign)
 const teams={
   추천:'조조 관우 하후연 곽가', 균형:'조인 관우 장료 곽가', 방패:'조조 우금 조인 곽가',
@@ -88,13 +90,15 @@ function camp(initial,plan,continuous){
 }
 function fight(state){
   const stage=expeditionCampaign.stages[state.stage-1]
-  let battle=state.battle,actions=0
+  let battle=state.battle,actions=0,turns=0,waits=0,firstHit=0
+  if(originalPace) battle.lateBattle=false
   const morale={ally:{},enemy:{}}
   assert.equal(battle.units.filter(u=>u.side==='enemy').reduce((s,u)=>s+u.hp,0),3000+600*(stage.number-1))
   while(!battle.result && actions<600 && battle.round<=60){
     const unit=initiativeQueue(battle)[0]
     assert.ok(unit,stage.name+' missing active unit')
     const band=moraleBand(unit.morale).name
+    if(!unit.moved) turns++
     if(!unit.moved) morale[unit.side][band]=(morale[unit.side][band]??0)+1
     let action
     if(unit.side==='enemy') action={type:'initiative-ai',unit:unit.id,day:battle.round}
@@ -109,6 +113,10 @@ function fight(state){
     state=reduce(state,{type:'battle',action,seed:actions+1})
     battle=state.battle
     assert.notEqual(battle,previous,stage.name+' rejected '+JSON.stringify(action))
+    const actor=battle.units.find(u=>u.id===unit.id)
+    if(action.type==='wait' || (action.type==='initiative-ai' && actor.currentHP>0 &&
+      actor.stats.attacks===unit.stats.attacks && Object.entries(actor.stats.arts).every(([name,n])=>unit.stats.arts[name]===n))) waits++
+    if(!firstHit && battle.units.some(u=>u.currentHP<u.hp)) firstHit=previous.round
     const living=battle.units.filter(u=>u.currentHP>0)
     assert.equal(new Set(living.map(u=>u.x+','+u.y)).size,living.length,stage.name+' overlapping units')
     for(const u of battle.units) {
@@ -125,7 +133,7 @@ function fight(state){
     const group=units.filter(u=>u.side===side)
     return 1-group.reduce((s,u)=>s+u.end,0)/group.reduce((s,u)=>s+u.start,0)
   }
-  return {state,metrics:{stage:stage.number,boss:!!stage.expedition?.chief,result:battle.result??'limit',rounds:battle.round,actions,
+  return {state,metrics:{stage:stage.number,boss:!!stage.expedition?.chief,result:battle.result??'limit',rounds:battle.round,actions,turns,waits,firstHit,
     allyLoss:loss('ally'),enemyLoss:loss('enemy'),units,morale}}
 }
 function encounter(state,info,costs){
@@ -185,8 +193,8 @@ for(const seed of [7,42]){
   for(const team of ['균형','방패','노병','혼합']) campaign(team,'균형',seed)
   for(const preset of Object.keys(presets)) campaign('추천','균형',seed,preset)
 }
-const output=process.argv.slice(2).find(arg=>arg!=='--baseline')??'seven-balance.json.local'
-writeFileSync(output,JSON.stringify({classes:sevenClasses,teams,plans,presets,unique:cache.size,rows}))
+const output=process.argv.slice(2).find(arg=>!arg.startsWith('--'))??'seven-balance.json.local'
+writeFileSync(output,JSON.stringify({originalPace,classes:sevenClasses,teams,plans,presets,unique:cache.size,rows}))
 console.log(output,cache.size,'unique battles',rows.filter(r=>r.result==='limit').length,'limits')
 for(const [name,group] of Object.entries(Object.groupBy(rows,r=>[r.mode,r.team,r.plan,r.seed,r.preset].filter(Boolean).join('/')))){
   const mean=k=>(group.reduce((s,r)=>s+r[k],0)/group.length).toFixed(2)

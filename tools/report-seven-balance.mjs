@@ -14,11 +14,11 @@ const base=data=>independent(data).filter(r=>r.team==='추천' && !r.preset)
 const standard=data=>base(data).filter(r=>r.plan==='균형')
 const runs=data=>group(data.rows.filter(r=>r.mode==='campaign'),r=>[r.team,r.plan,r.preset,r.seed].filter(Boolean).join('/'))
 const lines=['# 밸런스 검증 결과 · 2026-12-15', '',
-  '자동 전투의 정책 비교다. 실제 플레이어의 승률로 해석할 수 없다. [조정 이유와 남은 문제](밸런스-변경이력.md)를 함께 참고한다.',
+  '이 문서는 방패병 조정 시점의 기록이다. 이후 변경은 [후반 일반전 검증](후반-일반전-검증.md)을 참고한다. 자동 전투의 정책 비교다. 실제 플레이어의 승률로 해석할 수 없다. [조정 이유와 남은 문제](밸런스-변경이력.md)를 함께 참고한다.',
   '', '## 재현 방법', '', '작업 루트에서 Node 24로 실행한다. 원본 JSON은 Git에서 제외되는 .local 파일이다. 마지막 명령은 이 보고서의 표를 다시 생성한다.', '',
   '```powershell',
   'node --experimental-strip-types tools/check-seven-balance.mjs before.json.local --baseline',
-  'node --experimental-strip-types tools/check-seven-balance.mjs after.json.local',
+  'node --experimental-strip-types tools/check-seven-balance.mjs after.json.local --pre-late',
   'node --experimental-strip-types tools/report-seven-balance.mjs before.json.local after.json.local 밸런스-검증결과.md',
   '```', '',
   '조정 전은 방패병 기본 공격 13·방어 12, 조정 후는 15·14다. 다른 조건은 같다. 두 진영 모두 실제 전투 엔진과 동일한 AI를 쓴다. 600행동 또는 60라운드 초과 시 한도 중단으로 분리한다. 위치 중복·행동 거절·부대별 병력과 회복 장부 불일치·쿨타임 범위 오류는 실행을 실패시킨다.',

@@ -170,6 +170,14 @@ function mitigation(battle: Battle, target: Unit, source: Unit, context: DamageC
   const reduction = artGuard + 2 * (research?.defense ?? 0) + 3 * (research?.[`${sevenTroop(target)}Defense`] ?? 0)
   return Math.max(.35, Math.max(.65,multiplier) * (1 - reduction / 100) * (1 + moraleBand(target.morale).taken / 100))
 }
+// Only new late, non-boss expedition battles opt in. Keep the opening unchanged.
+export const lateBattleStart = 8
+export const lateBattleFactors = [1.7, 2.4, 3.1, 3.5] as const
+export function lateBattleMultiplier(battle: Battle) {
+  if (!battle.lateBattle || battle.objectives?.length || battle.round < lateBattleStart) return 1
+  return lateBattleFactors[Math.min(battle.round - lateBattleStart, lateBattleFactors.length - 1)]
+}
+
 export function sevenDamage(battle: Battle, source: Unit, target: Unit, context: DamageContext={}) {
   const stats=sevenPhysicalStats(source), defense=sevenPhysicalStats(target).defense
   const research = researchFor(battle, source)
@@ -190,7 +198,7 @@ export function sevenDamage(battle: Battle, source: Unit, target: Unit, context:
   if(context.counter) base=Math.max(1,Math.floor(base*.75))
   const advantage:Record<string,string>={cavalry:'shield',shield:'crossbow',crossbow:'spear',spear:'cavalry'}
   const counterBonus=context.counter ? sevenEffect(source,'counter') : 0
-  return Math.max(1,Math.floor(base*12*(1+moraleBand(source.morale).dealt/100)*(context.power ?? 100)/100*(advantage[sevenTroop(source)]===sevenTroop(target) ? 1.2 : 1)
+  return Math.max(1,Math.floor(base*12*lateBattleMultiplier(battle)*(1+moraleBand(source.morale).dealt/100)*(context.power ?? 100)/100*(advantage[sevenTroop(source)]===sevenTroop(target) ? 1.2 : 1)
     *(1+(outgoing(battle,source,target,context)+counterBonus)/100)*(1+Math.min(100,bonus)/100)*mitigation(battle,target,source,context)))
 }
 export function sevenMorale(battle: Battle, target: Unit, amount: number) {

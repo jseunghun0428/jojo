@@ -151,12 +151,16 @@ export function enemyResearchFor(stage: Stage): Research {
   return research
 }
 
+export const isLateRegularStage = (stage: Stage) =>
+  !!stage.expedition && stage.number >= 31 && !stage.expedition.chief
+
 export function prepareExpedition(battle: Battle, stage: Stage, state: Campaign) {
   battle.research = { ...state.research }
   battle.enemyResearch = enemyResearchFor(stage)
   const counts = state.spoils ?? {}
   const chief = stage.expedition?.chief
   battle.objectives = chief ? [chief] : undefined
+  battle.lateBattle = isLateRegularStage(stage)
   const enemyCount = stage.enemies.length
   const startingTotal = expeditionCampaign.stages[0].enemies.length * DEFAULT_ASSIGNMENT
   const enemyTotal = stage.number === 1 ? enemyCount * DEFAULT_ASSIGNMENT
