@@ -4,7 +4,7 @@ import type { Loadout } from './deployments.ts'
 import { TACTIC_ENERGY_COST, warArtEnergyCost, warArts } from './war-arts.ts'
 import type { WarArtId } from './war-arts.ts'
 import { createContext, useContext, useEffect, useReducer, useRef, useState } from 'react'
-import type { CSSProperties, Dispatch } from 'react'
+import type { Dispatch } from 'react'
 import BattleMap from './BattleMap.tsx'
 import { LocalGraphicsContext, useLocalGraphics } from './local-graphics.ts'
 import { officerStatLabels } from './officer-attributes.ts'
@@ -259,13 +259,19 @@ function UnitDetails({ unit, map, terrainNames, grid, enemyResearch }: { enemyRe
   </div>
 }
 
-type CommandMode = 'attack' | 'tactics' | 'extinguish' | 'items' | 'warArts' | 'sevenArts' | null
+type CommandMode = 'attack' | 'tactics' | 'extinguish' | 'items' | 'warArts' | null
 
 function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { trialStage?: Stage }) {
   const resolved = state.battle!
   const clear = trialStage ? undefined : settleClear(state, data).clearResult
   const [beforeAction, setBeforeAction] = useState<Battle | null>(null)
   const [enemyPlayback, setEnemyPlayback] = useState(0)
+  const [speed, setSpeed] = useState(1)
+  const [paused, setPaused] = useState(false)
+  const [cameraPoint, setCameraPoint] = useState<Point>()
+  const [compact, setCompact] = useState(false)
+  const [previewArt, setPreviewArt] = useState<string | null>(null)
+  const [autoBattle, setAutoBattle] = useState(false)
   const [turnTransition, setTurnTransition] = useState<'enemy-banner' | 'enemy' | 'ally-banner' | null>(null)
   const events = beforeAction && resolved !== beforeAction ? resolved.events : undefined
   const playing = !!events?.length
@@ -277,6 +283,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       setTurnTransition(resolved.result ? null : 'ally-banner')
       return
     }
+    if (paused) return
     if (turnTransition !== 'enemy-banner' && turnTransition !== 'ally-banner') return
     const timer = window.setTimeout(() => {
       if (turnTransition === 'ally-banner') {
@@ -286,27 +293,40 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
         setTurnTransition('enemy')
         dispatch({ type: 'battle', action: { type: 'end' }, seed: Math.floor(Math.random() * 2 ** 32) })
       }
-    }, 900)
+    }, 900 / speed)
     return () => window.clearTimeout(timer)
-  }, [turnTransition, beforeAction, resolved, playing, dispatch])
+  }, [speed, paused, turnTransition, beforeAction, resolved, playing, dispatch])
   const queue = battle.result ? [] : initiativeQueue(battle)
   const acting = queue[0]
-  const automated = acting && (acting.side === 'enemy' || acting.guest) ? acting : undefined
+  const automated = battle.initiative
+    ? acting && (autoBattle || acting.side === 'enemy' || acting.guest) ? acting : undefined
+    : autoBattle && !battle.result ? battle.units.find(unit =>
+      unit.side === 'ally' && !unit.guest && !unit.done && unit.currentHP > 0 &&
+      (!battle.pendingMove || battle.pendingMove.unit === unit.id)) : undefined
   useEffect(() => {
-    if (!automated || animating) return
+    if (animating || paused) return
+    if (resolved.result) {
+      setAutoBattle(false)
+      return
+    }
+    if (!automated && (!autoBattle || resolved.initiative || resolved.pendingMove)) return
     const timer = window.setTimeout(() => {
+      if (!automated) {
+        setEnemyPlayback(0)
+        setTurnTransition('enemy-banner')
+        return
+      }
       setBeforeAction(resolved)
-      dispatch({ type: 'battle', action: { type: 'initiative-ai', unit: automated.id, day: resolved.round }, seed: Math.floor(Math.random() * 2 ** 32) })
-    }, 250)
+      const type = automated.side === 'ally' && !automated.guest ? 'ally-ai' : 'initiative-ai'
+      dispatch({ type: 'battle', action: { type, unit: automated.id, day: resolved.round }, seed: Math.floor(Math.random() * 2 ** 32) })
+    }, 250 / speed)
     return () => window.clearTimeout(timer)
-  }, [automated, animating, dispatch, resolved])
+  }, [speed, paused, autoBattle, automated, animating, dispatch, resolved])
   const stage = trialStage ?? data.stages[state.stage - 1]
   const stageName = battle.stageName ?? (data.source === 'web' && battle.grid !== 'hex' && stage.grid === 'hex'
     ? webCampaign.stages[state.stage - 1].name : stage.name)
   const original = data.originals?.[state.stage - 1] ?? stage
   const background = battle.board ? battle.board.image : stageImage(trialStage ?? original)
-  const width = battle.map[0].length
-  const height = battle.map.length
   const [selectedId, select] = useState('')
   const [selectedArt, setSelectedArt] = useState<WarArtId | null>(null)
   const [selectedSeven, setSelectedSeven] = useState<string | null>(null)
@@ -319,7 +339,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
   const allies = battle.units.filter((unit) => unit.side === 'ally' && unit.currentHP > 0)
   const enemies = battle.units.filter((unit) => unit.side === 'enemy' && unit.currentHP > 0)
   const selected = battle.units.find((unit) => unit.id === focusedId && unit.currentHP > 0)
-  const active = selected?.side === 'ally' && !selected.guest && !selected.done && !battle.result && !animating ? selected : null
+  const active = selected?.side === 'ally' && !selected.guest && !selected.done && !battle.result && !animating && !paused && !autoBattle ? selected : null
   const moveCells = active && !active.moved ? movesFor(battle, active, true) : []
   const moves = new Set(moveCells.filter(({ occupied }) => !occupied).map(key))
   const path = hovered && moves.has(key(hovered)) ? movementPath(moveCells, hovered) : []
@@ -336,7 +356,8 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
   const tactics = learnedArts.filter(({ id }) => 'tactic' in warArts[id])
   const combatArts = learnedArts.filter(({ id }) => !('tactic' in warArts[id]))
   const platformArt = selectedArt && 'platform' in warArts[selectedArt]
-  const sevenRange = active && selectedSeven ? new Set(sevenArtTargets(battle, active, selectedSeven).map(key)) : null
+  const highlightedArt = selectedSeven ?? previewArt
+  const sevenRange = active && highlightedArt ? new Set(sevenArtTargets(battle, active, highlightedArt).map(key)) : null
   const artRange = sevenRange ?? (active && selectedArt ? new Set(warArtCells(battle, active, selectedArt)
     .filter((point) => !platformArt || deploymentPreviews(battle, active, selectedArt, point).length > 0).map(key)) : null
   )
@@ -353,7 +374,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
   const turnPrompt = useRef<HTMLDialogElement>(null)
   const promptedRound = useRef<number | null>(null)
   const guestPhase = enemyPlayback === 0 && battle.units.some((unit) => unit.guest && unit.currentHP > 0)
-  const canEndTurn = !battle.initiative && !battle.result && !animating && !pendingMove
+  const canEndTurn = !battle.initiative && !battle.result && !animating && !pendingMove && !autoBattle && !paused
 
   useEffect(() => {
     if (!canEndTurn || ready !== 0 || promptedRound.current === battle.round) return
@@ -376,6 +397,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
     ? forecastAttack(battle, active, target) : null
 
   function choose(id: string) {
+    setPreviewArt(null)
     setSelectedSeven(null)
     setSelectedArt(null)
     select(id)
@@ -468,12 +490,20 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
     : selected?.done ? '이 장수는 이번 턴의 행동을 마쳤습니다.'
     : '지도에서 장수를 선택하세요.'
 
+  const detailUnit = (inspected && unitAt(battle, inspected)) || selected || automated
+  const danger = allies.some(u => u.captain && u.currentHP <= u.hp * .3)
+  const predictions = sevenPreview.map(({ target, damage }) => ({
+    point: target, text: damage ? '−' + damage : '지원·약화',
+  }))
+  if (forecast && target) predictions.push({ point: target,
+    text: `−${forecast.damage} · ${forecast.hit}%\n잔여 ${Math.max(0,target.currentHP-forecast.damage)}${forecast.counter ? ' · 반격 가능' : ''}` })
+
   return <section className="battle-window" data-seven={data.expedition || undefined} aria-label="전투" onContextMenuCapture={(event) => {
     event.preventDefault()
-    if (battle.result || animating || turnPrompt.current?.open) return
+    if (battle.result || paused || animating || autoBattle || turnPrompt.current?.open) return
     cancel()
   }} onKeyDown={(event) => {
-    if (event.key === 'Escape' && !battle.result && !animating) {
+    if (event.key === 'Escape' && !battle.result && !animating && !paused && !autoBattle) {
       event.preventDefault()
       cancel()
     }
@@ -482,9 +512,16 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       <span className="battle-window-icon" aria-hidden="true">{data.expedition ? '七' : '鐵'}</span>
       <h1>{stageName}</h1>
       <span className="battle-stage">{trialStage ? `시험 전투 · ${battle.grid === 'hex' ? '육각판' : '사각판'}` : `전장 ${stageNumber(state.stage)} / ${STAGE_COUNT}`}</span>
-    </header>
-    <div className="battle-toolbar">
+      {danger && <b className="danger">총대장 위기</b>}
       <div className="battle-tools">
+        <button className="classic-button" title="전투 연출 속도" onClick={() => setSpeed(speed % 3 + 1)}>×{speed}</button>
+        <button className="classic-button" disabled={!!battle.result} aria-pressed={paused}
+          onClick={() => setPaused(!paused)}>{paused ? '▶ 재개' : 'Ⅱ 정지'}</button>
+        <button className="classic-button auto-battle" aria-pressed={autoBattle} disabled={!!resolved.result}
+          onClick={() => {
+            choose('')
+            setAutoBattle(!autoBattle)
+          }}>{autoBattle ? '자동전투 중지' : '아군 자동전투'}</button>
         {!battle.initiative && <button className="classic-button" disabled={!canEndTurn} onClick={() => {
           choose('')
           playAction({ type: 'end' })
@@ -500,70 +537,22 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
           : acting ? `${acting.name} 행동` : turnTransition?.startsWith('enemy') ? (guestPhase ? '우군 차례' : '상대 차례') : '아군 차례'}</span>
         <span>아군 {allies.length} / 적군 {enemies.length}</span>
       </div>
-    </div>
-    {acting && <ol className="initiative-queue" aria-label="부대 행동 순서">
-      {queue.slice(0, 6).map((unit, index) => <li key={unit.id} data-side={unit.guest ? 'guest' : unit.side}
-        aria-current={index === 0 ? 'step' : undefined}>{unit.name}
-        <small>{unit.guest ? '우군' : unit.side === 'enemy' ? '적군' : '아군'}</small></li>)}
-    </ol>}
+    </header>
     <div className="battle-board">
           <BattleMap expedition={data.expedition} map={battle.map} grid={battle.grid} image={background} layout={battle.board} units={battle.units} selected={focusedId} moves={moves} range={range} path={path} targets={targets} affected={affected} burning={battle.burning}
         extinguishedTerrain={battle.extinguishedTerrain}
-        events={events}
+        events={events} speed={speed} paused={paused} cameraPoint={cameraPoint} predictions={predictions}
         followAction={turnTransition === 'enemy' || !!automated}
         onTurnBoundary={turnTransition === 'enemy' ? (banner, enemy) => setEnemyPlayback(banner ? 1 : enemy ? 2 : 0) : undefined}
         onPlaybackEnd={() => {
           setBeforeAction(null)
           if (turnTransition === 'enemy') setTurnTransition(resolved.result ? null : 'ally-banner')
         }}
-        onCell={battle.result || animating || automated ? undefined : onCell}
+        onCell={battle.result || paused || animating || automated || autoBattle ? undefined : onCell}
         onHover={(point) => setHovered((last) => last?.x === point?.x && last?.y === point?.y ? last : point)}
         focusOnTarget={targeting} />
       {(turnTransition === 'enemy-banner' || turnTransition === 'ally-banner' || (turnTransition === 'enemy' && enemyPlayback === 1)) &&
         <div className="turn-banner" role="status">{turnTransition === 'ally-banner' ? '아군 턴' : guestPhase ? '우군 턴' : '상대 턴'}</div>}
-      {active?.moved && !targeting && <div
-        className="field-menu"
-        data-grid={battle.grid}
-        data-left={active.x >= width / 2}
-        data-up={active.y >= height / 2}
-        style={{ '--column': active.x, '--row': active.y, '--columns': width, '--rows': height } as CSSProperties}
-        role="group"
-        aria-label={mode === 'items' ? '도구' : mode === 'tactics' ? '책략' : (mode === 'warArts' || mode === 'sevenArts') ? '전법' : `${active.name} 명령`}
-      >
-        <strong>{mode === 'items' ? '도구' : mode === 'tactics' ? '책략' : (mode === 'warArts' || mode === 'sevenArts') ? '전법' : active.name}</strong>
-        {mode === 'sevenArts' && active.seven ? <>
-          <span className="field-menu-note">전용 1개 + 서브 2개 · 개별 쿨타임</span>
-          {sevenArts(active.name, active.seven).map(({ id, art }) => {
-            const remaining = active.seven!.cooldowns[id] ?? 0
-            return <button key={id} title={sevenArtDescription(art)} disabled={remaining > 0 || !sevenArtTargets(battle, active, id).length}
-              onClick={() => setSelectedSeven(id)}>{art.name} · {remaining > 0 ? `대기 ${remaining}턴` : `재사용 ${art.cooldown}턴`}</button>
-          })}
-          <button onClick={cancel}>돌아가기</button>
-        </> : mode === 'warArts' || mode === 'tactics' ? <>
-          <span className="field-menu-note">기력 {active.currentMP}</span>
-          {(mode === 'tactics' ? tactics : combatArts).map(({ id, level, available }) => <button key={id} disabled={!available}
-            title={id === 'intercept' ? '숲이나 산지에서 인접한 적에게 사용할 수 있습니다.' : undefined}
-            onClick={() => setSelectedArt(id)}>{warArts[id].name}{id !== 'calm' && ` Lv.${level}`} · 기력 {warArtEnergyCost(id)}</button>)}
-          {mode === 'tactics' && <button disabled={!burningTargets.length}
-            onClick={() => setMode('extinguish')}>소화 · 기력 {TACTIC_ENERGY_COST} · 성공률 {extinguishChance(active)}%</button>}
-          <button onClick={cancel}>돌아가기</button>
-        </> : mode === 'items' ? <>
-          {ownedItems.length === 0 && <span className="field-menu-note">보유 도구 없음</span>}
-          {ownedItems.map((id) => <button key={id} title={items[id].detail}
-            disabled={id === 'salve' ? active.currentHP === active.hp : active.currentMP === active.mp}
-            onClick={() => {
-              dispatch({ type: 'battle', action: { type: 'item', unit: active.id, item: id } })
-              setMode(null)
-            }}>{items[id].name} ×{state.inventory[id]}</button>)}
-          <button onClick={cancel}>돌아가기</button>
-        </> : <>
-          <button disabled={!attacks.length} onClick={() => setMode('attack')}>공격</button>
-          <button disabled={(!active.seven && !combatArts.length) || active.confusedUntil !== undefined} onClick={() => setMode(active.seven ? 'sevenArts' : 'warArts')}>전법</button>
-          {!active.seven && <button disabled={active.confusedUntil !== undefined} onClick={() => setMode('tactics')}>책략</button>}
-          {!data.expedition && <button onClick={() => setMode('items')}>도구</button>}
-          <button onClick={() => dispatch({ type: 'battle', action: { type: 'wait', unit: active.id } })}>{active.seven ? '대기 (사기 +5)' : '대기'}</button>
-        </>}
-      </div>}
       {battle.result && <div className="result-overlay">
         <div className={data.expedition ? "result-card seven-report" : "result-card"} role="status">
           <span>{stageName}</span>
@@ -585,10 +574,60 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
             : <button className="classic-button" onClick={() => { choose(''); dispatch({ type: 'retry' }) }}>같은 전장 재도전</button>}
         </div>
       </div>}
+      {paused && <strong className="pause-label">일시정지</strong>}
+      {!battle.result && !showLog && <div className="recent-log">{battle.log.slice(-3).map((line,i) => <div key={i}>{line}</div>)}</div>}
+      {!battle.result && detailUnit && <aside className="unit-panel">
+        <button onClick={() => setCompact(!compact)}>{compact ? detailUnit.name + ' 상세 ▾' : '접기 ▴'}</button>
+        {!compact && <div className="battle-status"><UnitDetails enemyResearch={battle.enemyResearch} unit={detailUnit} map={battle.map} terrainNames={stage.jo?.terrainNames} grid={battle.grid} /></div>}
+      </aside>}
     </div>
-    <div className="battle-status">
-      {(inspected && unitAt(battle, inspected)) || selected ? <UnitDetails enemyResearch={battle.enemyResearch} unit={(inspected && unitAt(battle, inspected)) || selected!} map={battle.map} terrainNames={stage.jo?.terrainNames} grid={battle.grid} /> : <div className="battle-objective"><strong>승리 조건</strong><span>{objective}</span><strong>패배 조건</strong><span>총대장 전사</span></div>}
+    {acting && <ol className="initiative-queue" aria-label="부대 행동 순서">
+      {queue.slice(0, 6).map((unit, index) => <li key={unit.id} data-side={unit.guest ? 'guest' : unit.side}
+        aria-current={index === 0 ? 'step' : undefined}>
+        <button disabled={animating && !paused} title={`${unit.name} · 병력 ${unit.currentHP}/${unit.hp} · 사기 ${unit.morale ?? '—'}`}
+          onClick={() => { const point = { x: unit.x, y: unit.y }; inspect(point); setCameraPoint(point); setCompact(false) }}>
+          <RoleIcon role={unit.role} name={unit.name} /><span>{unit.name}</span><small>{unit.guest ? '우군' : unit.side === 'enemy' ? '적군' : '아군'}</small></button></li>)}
+    </ol>}
+      {active?.moved && !targeting && <div
+        className="command-strip" role="group" aria-label={active.name + ' 명령'}>
+        <strong>{active.name}</strong>
+        {mode === 'warArts' || mode === 'tactics' ? <>
+          <span className="field-menu-note">기력 {active.currentMP}</span>
+          {(mode === 'tactics' ? tactics : combatArts).map(({ id, level, available }) => <button key={id} disabled={!available}
+            title={id === 'intercept' ? '숲이나 산지에서 인접한 적에게 사용할 수 있습니다.' : undefined}
+            onClick={() => setSelectedArt(id)}>{warArts[id].name}{id !== 'calm' && ` Lv.${level}`} · 기력 {warArtEnergyCost(id)}</button>)}
+          {mode === 'tactics' && <button disabled={!burningTargets.length}
+            onClick={() => setMode('extinguish')}>소화 · 기력 {TACTIC_ENERGY_COST} · 성공률 {extinguishChance(active)}%</button>}
+          <button onClick={cancel}>돌아가기</button>
+        </> : mode === 'items' ? <>
+          {ownedItems.length === 0 && <span className="field-menu-note">보유 도구 없음</span>}
+          {ownedItems.map((id) => <button key={id} title={items[id].detail}
+            disabled={id === 'salve' ? active.currentHP === active.hp : active.currentMP === active.mp}
+            onClick={() => {
+              dispatch({ type: 'battle', action: { type: 'item', unit: active.id, item: id } })
+              setMode(null)
+            }}>{items[id].name} ×{state.inventory[id]}</button>)}
+          <button onClick={cancel}>돌아가기</button>
+        </> : <>
+          <button disabled={!attacks.length} onClick={() => setMode('attack')}>⚔ 공격</button>
+          {active.seven ? sevenArts(active.name, active.seven).map(({id, art}, index) => {
+            const remaining = active.seven!.cooldowns[id] ?? 0
+            return <button key={id} className={index === 0 ? 'signature' : ''} title={sevenArtDescription(art)}
+              disabled={remaining > 0 || active.confusedUntil !== undefined || !sevenArtTargets(battle, active, id).length}
+              onMouseEnter={() => setPreviewArt(id)} onMouseLeave={() => setPreviewArt(null)}
+              onClick={() => { setPreviewArt(null); setSelectedSeven(id) }}>
+              {index === 0 ? '✦' : '◆'} {art.name} {remaining > 0 && <b>{remaining}턴</b>}
+            </button>
+          }) : <button disabled={!combatArts.length || active.confusedUntil !== undefined} onClick={() => setMode('warArts')}>전법</button>}
+          {!active.seven && <button disabled={active.confusedUntil !== undefined} onClick={() => setMode('tactics')}>책략</button>}
+          {!data.expedition && <button onClick={() => setMode('items')}>도구</button>}
+          <button onClick={() => dispatch({ type: 'battle', action: { type: 'wait', unit: active.id } })}>{active.seven ? '대기 (사기 +5)' : '대기'}</button>
+          <button onClick={() => cancelMove()}>이동 취소</button>
+        </>}
+      </div>}
+    <div className="terrain-row">
       <div className="terrain-status">
+        {!data.expedition && <span>목표 · {objective}</span>}
         <strong>지형 {terrainName ?? '—'}{tileBurning && ' · 화계'}</strong>
         {sevenPreview.map(({ target, damage }) => <span key={target.id}>{target.name}{damage > 0 ? ` · 예상 피해 ${damage}` : ' · 지원/약화 대상'}</span>)}
         {support && target && 'energy' in support && <span>{target.name} · 기력 {support.energy! > 0 ? '+' : ''}{support.energy}</span>}
@@ -602,8 +641,8 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       </div>
     </div>
     <footer className="battle-footer">
-      <span role="status">{battle.result ? battle.log.at(-1) : commandHint}</span>
-      {mode && !battle.result && <button className="classic-button" onClick={cancel}>명령 취소</button>}
+      <span role="status">{battle.result ? battle.log.at(-1) : paused ? "일시정지 중" : commandHint}</span>
+      {(mode || selectedSeven) && !battle.result && <button className="classic-button" onClick={cancel}>명령 취소</button>}
       <span className="battle-ready">{battle.initiative ? `오늘 남은 부대 ${queue.length}` : `행동 가능 ${ready}명`}</span>
     </footer>
     <dialog ref={turnPrompt} className="result-card turn-prompt" aria-labelledby="turn-prompt-title"

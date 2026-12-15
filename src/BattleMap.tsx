@@ -10,7 +10,9 @@ import { JO_FIRE_TERRAIN, joTerrainId } from './jo-game.ts'
 import { boardGeometry, CELL_SIZE as TILE, hexStep, validCell, OUTSIDE_CELL } from './grid.ts'
 import type { BoardLayout } from './grid.ts'
 import type { Grid } from './grid.ts'
-import { unitFormation } from './unit-formation.ts'
+import { expeditionFormation, unitFormation } from './unit-formation.ts'
+import troopAtlasUrl from './assets/expedition-units.png'
+import { yeonggeolFrame } from './yeonggeol.ts'
 import type { BattleElement } from './war-arts.ts'
 import { paintElementBurst, paintMarch, paintStrike } from './expedition-fx.ts'
 import { paintExpeditionLandscape } from './expedition-landscape.ts'
@@ -147,6 +149,10 @@ type MapProps = {
   events?: BattleEvent[]
   onPlaybackEnd?: () => void
   followAction?: boolean
+  paused?: boolean
+  speed?: number
+  cameraPoint?: Point
+  predictions?: { point: Point; text: string }[]
   onTurnBoundary?: (banner: boolean, enemy: boolean) => void
   focusOnTarget?: boolean
   onHover?: (point: Point | null) => void
@@ -186,6 +192,40 @@ function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: Terrain, x: number
 }
 
 const expeditionModels = { infantry: 'pikeman', shield: 'shieldInfantry', cavalry: 'lightCavalry', ranged: 'crossbowman' } as const
+
+const EXPEDITION_TROOP_SCALE = 1.22
+// Source rectangles in the 1280px atlas, with the transparent cell margins removed.
+const troopFrames = {
+  shield: [146, 75, 355, 500, 20], infantry: [800, 8, 340, 565, 24],
+  cavalry: [24, 643, 575, 584, 22], ranged: [780, 715, 395, 515, 19],
+} as const
+
+function troopTexture(scene: Phaser.Scene, kind: keyof typeof troopFrames, team: string) {
+  const key = `troop:${kind}:${team}`
+  if (scene.textures.exists(key)) return key
+  const [x,y,w,h] = troopFrames[kind]
+  const sheet = scene.textures.get('troop-atlas').getSourceImage() as HTMLImageElement
+  const texture = scene.textures.createCanvas(key, Math.round(96*w/h), 96)!
+  const ctx = texture.context
+  ctx.imageSmoothingQuality = 'high'
+  const ratio = sheet.naturalWidth / 1280
+  ctx.drawImage(sheet, x*ratio,y*ratio,w*ratio,h*ratio, 0,0,texture.width,texture.height)
+  // Swap only the blue cloth palette, preserving metal, leather and skin.
+  if (team !== 'ally') {
+    const pixels = ctx.getImageData(0,0,texture.width,texture.height)
+    const data = pixels.data
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i+1], b = data[i+2]
+      if (b < g + 12 || b < r + 18) continue
+      data[i] = team === 'enemy' ? b * 1.25 : r
+      data[i+1] = team === 'enemy' ? r : b
+      data[i+2] = team === 'enemy' ? r * .8 : g
+    }
+    ctx.putImageData(pixels,0,0)
+  }
+  texture.refresh()
+  return key
+}
 
 function drawUnit(g: Phaser.GameObjects.Graphics, unit: Unit, x: number, y: number, selected: boolean,
   fallback: ReturnType<typeof unitFormation> | undefined, facing: Facing, stride: number) {
@@ -282,6 +322,8 @@ export default function BattleMap(props: MapProps) {
           preload(this: Phaser.Scene) {
             if (expedition) {
               this.load.image('expedition-terrain', terrainAtlasUrl)
+              this.load.image('troop-atlas', troopAtlasUrl)
+              if (import.meta.env.DEV) this.load.spritesheet('yeonggeol', '/yeonggeol-units.png', { frameWidth: 64, frameHeight: 64 })
             }
             if (import.meta.env.DEV && !expedition) this.load.image(FIRE_TERRAIN_TEXTURE, '/jo-game/fire-terrain.bmp')
           },
@@ -312,6 +354,7 @@ export default function BattleMap(props: MapProps) {
               this.add.image(0, 0, 'expedition-map').setOrigin(0).setScale(1 / renderScale).setDepth(-3)
             }
             const graphics = this.add.graphics()
+            const rims = this.add.graphics().setDepth(.8)
             const hitGraphics = this.add.graphics().setDepth(0.5)
             const hasFireTexture = createFireAnimation(this)
             const effectSprites = new Map<string, Phaser.GameObjects.Sprite>()
@@ -383,7 +426,9 @@ export default function BattleMap(props: MapProps) {
               fontSize: '17px', backgroundColor: '#492e22', color: '#ffdf9d', padding: { x: 8, y: 3 }, resolution: renderScale,
             }).setOrigin(.5, 1).setDepth(4).setVisible(false)
             let previousEvents: MapProps['events']
-            let startedAt = 0
+            let lastFrame = 0
+            let lastPoint: Point | undefined
+            const forecasts: Phaser.GameObjects.Text[] = []
             let elapsed = 0
             let duration = 0
             advance = () => {
@@ -392,10 +437,13 @@ export default function BattleMap(props: MapProps) {
               const now = performance.now()
               if (events !== previousEvents) {
                 previousEvents = events
-                startedAt = now
+                elapsed = 0
+                lastFrame = now
                 duration = events.reduce((total, event) => total + eventDuration(event), 0)
               }
-              elapsed = now - startedAt
+              if (!current.current.paused) elapsed += (now - lastFrame) * (current.current.speed ?? 1)
+              lastFrame = now
+              if (current.current.paused) return
               redraw.current()
               if (elapsed >= duration) current.current.onPlaybackEnd?.()
             }
@@ -459,9 +507,24 @@ export default function BattleMap(props: MapProps) {
               }
               if (events?.length) current.current.onTurnBoundary?.(banner, enemy)
               const actor = current.current.followAction && units.find(({ id }) => id === actingId)
-              if (actor) showPoint(poses.get(actor.id)?.point ?? center(actor), true)
+              const {cameraPoint, predictions = [], paused} = current.current
+              if (cameraPoint && cameraPoint !== lastPoint) {
+                lastPoint = cameraPoint
+                showPoint(center(cameraPoint), true)
+              } else if (actor && !paused) showPoint(poses.get(actor.id)?.point ?? center(actor), true)
+              forecasts.forEach(label => label.setVisible(false))
+              predictions.forEach(({point, text}, index) => {
+                const {x,y} = center(point)
+                const label = forecasts[index] ??= this.add.text(0,0,'', {
+                  fontSize:'15px',fontFamily:'sans-serif',fontStyle:'bold',align:'center',
+                  color:'#ffdf95', backgroundColor:'#211e21', padding:{x:7,y:4}, resolution:renderScale,
+                }).setDepth(8).setOrigin(.5,1)
+                label.setText(text).setVisible(true)
+                label.setPosition(Phaser.Math.Clamp(x,label.width/2,width-label.width/2), y < label.height+30 ? y+label.height+28 : y-28)
+              })
               terrainGraphics.clear()
               graphics.clear()
+              rims.clear()
               hitGraphics.clear()
               techniqueLabel.setVisible(false)
               if (visibleImpact) {
@@ -589,9 +652,51 @@ export default function BattleMap(props: MapProps) {
                 const combatFrame = graphicsPack?.[poseType][spriteKey]
                 const textureKey = combatFrame && poseType !== 'units' ? `${spriteKey}-${poseType}` : spriteKey
                 const frame = combatFrame ?? graphicsPack?.units[spriteKey]
-                const enemyOfficer = expedition && unit.side === 'enemy' && unit.enemyKind === 'officer'
-                const formation = unitFormation(unit.currentHP, expedition)
-                drawUnit(graphics, expedition ? { ...unit, role: expeditionModels[expeditionTroopFor(unit.role)] } : unit, x, y - 2, unit.id === selected, frame ? undefined : formation, facing, [0, 2, 0, -2][step])
+                const troop = expeditionTroopFor(unit.role)
+                const above = units.filter(other => other.id !== unit.id && (hp.get(other.id) ?? other.currentHP) > 0 &&
+                  other.y === unit.y - 1 && Math.abs(center(other).x - position.x) < TILE)
+                const classic = expedition && this.textures.exists('yeonggeol')
+                const miniature = classic || (expedition && this.textures.exists('troop-atlas'))
+                const displayHP = receiving ? Math.max(1, unit.currentHP + receiving.damage) : unit.currentHP
+                const formation = miniature ? {positions: expeditionFormation(troop,displayHP,unit.hp), scale:1} : unitFormation(unit.currentHP, expedition)
+                drawUnit(graphics, expedition ? { ...unit, role: expeditionModels[troop] } : unit, x, y - 2, unit.id === selected, frame || miniature ? undefined : formation, facing, [0, 2, 0, -2][step])
+                if (miniature) {
+                  const team = unit.guest ? 'guest' : unit.side
+                  const action = receiving ? (receiving.blocked ? 'guard' : 'hit')
+                    : attacking ? 'attack' : march?.unit === unit.id ? 'move' : 'idle'
+                  const orientation = pose?.facing ?? unit.facing ?? (unit.side === 'enemy' ? 'left' : 'right')
+                  const classicFrame = yeonggeolFrame(troop, team, orientation, action, step, time / (attack?.element ? 500 : HIT_MS * 2))
+                  const texture = classic ? 'yeonggeol' : troopTexture(this, troop, team)
+                  const target = attacking && units.find(other => other.id === attack.target)
+                  const aim = target && (poses.get(target.id)?.point ?? center(target))
+                  const dx = aim ? aim.x - position.x : 0
+                  const dy = aim ? aim.y - position.y : 0
+                  const left = dx ? dx < 0 : orientation === 'left' || (orientation !== 'right' && unit.side === 'enemy')
+                  const direction = left ? -1 : 1
+                  // Four sprite directions cover six hex neighbours. Follow the exact line of attack.
+                  const motion = attacking ? Math.sin(Math.PI * Math.min(1,time / (2 * HIT_MS))) : 0
+                  const advance = motion * (troop === 'cavalry' ? 7 : troop === 'ranged' ? 2 : 5) / Math.max(1,Math.hypot(dx,dy))
+                  formation.positions.forEach((slot, i) => {
+                    const feet = hex && above.length ? 35 - (35 - slot.y) * .72 : slot.y
+                    const id = `${unit.id}:troop:${i}`
+                    let soldier = unitImages.get(id)
+                    if (!soldier) {
+                      soldier = this.add.image(0,0,texture).setOrigin(.5,1)
+                      unitImages.set(id,soldier)
+                    }
+                    if (classic) {
+                      const scale = EXPEDITION_TROOP_SCALE * (troop === 'cavalry' ? .51 : troop === 'ranged' ? .41 : .45)
+                      soldier.setTexture(texture, classicFrame).setScale(scale)
+                        .setPosition(x + slot.x + dx * advance, y + feet + 8 * scale + dy * advance)
+                    } else {
+                      const stride = step % 2 && i % 2 === (step === 1 ? 0 : 1) ? 2 : 0
+                      soldier.setTexture(texture).setScale(EXPEDITION_TROOP_SCALE * troopFrames[troop][4] / 96)
+                        .setPosition(x + slot.x + dx * advance, y + feet - stride + dy * advance)
+                        .setFlipX(left).setAngle(direction * motion * (troop === 'infantry' ? 26 : 6))
+                    }
+                    soldier.setDepth(.1 + i / 100).setAlpha(unit.done && !attacking ? .72 : 1).setVisible(true)
+                  })
+                }
                 if (expedition) {
                   let name = resultLabels.get(unit.id + ':name')
                   if (!name) {
@@ -599,9 +704,9 @@ export default function BattleMap(props: MapProps) {
                       fontStyle: 'bold', color: unit.side === 'ally' ? '#dcf6ff' : '#ffecda', stroke: unit.side === 'ally' ? '#132e42' : '#3d211b', strokeThickness: 3, resolution: renderScale }).setOrigin(.5, .5).setDepth(1)
                     resultLabels.set(unit.id + ':name', name)
                   }
-                  name.setText(unit.name).setPosition(position.x, y + 34).setVisible(true)
+                  name.setText(unit.name).setPosition(position.x, y + 36).setVisible(true)
                 }
-                if (!enemyOfficer && frame && formation.positions.length) {
+                if (frame && formation.positions.length) {
                   const attackSheet = !!combatFrame && poseType === 'attack'
                   const specialSheet = !!combatFrame && poseType === 'special'
                   const frameSize = attackSheet ? 64 : FRAME_SIZE
@@ -626,17 +731,50 @@ export default function BattleMap(props: MapProps) {
                       .setVisible(true)
                   }
                 }
-                const portrait = !enemyOfficer && graphicsPack?.portraitImages[unit.name]
-                if (portrait) {
-                  const texture = `portrait:${unit.name}`
-                  if (!this.textures.exists(texture)) this.textures.addImage(texture, portrait)
+                const portrait = sprites.current?.portraitImages[unit.name]
+                if (portrait || unit.seven || unit.enemyKind === 'officer') {
+                  const texture = `badge:${portrait ? 'face' : 'initial'}:${unit.name}`
+                  if (!this.textures.exists(texture)) {
+                    const badge = this.textures.createCanvas(texture, 96, 96)!
+                    const ctx = badge.context
+                    ctx.save()
+                    ctx.beginPath()
+                    ctx.arc(48, 48, 48, 0, Math.PI * 2)
+                    ctx.clip()
+                    ctx.fillStyle = '#20232b'
+                    ctx.fillRect(0, 0, 96, 96)
+                    if (portrait) {
+                      const size = Math.min(portrait.naturalWidth, portrait.naturalHeight)
+                      ctx.drawImage(portrait, (portrait.naturalWidth - size) / 2, 0, size, size, 0, 0, 96, 96)
+                    } else {
+                      ctx.fillStyle = '#ffebc3'
+                      ctx.font = 'bold 60px "Malgun Gothic", sans-serif'
+                      ctx.textAlign = 'center'
+                      ctx.textBaseline = 'middle'
+                      ctx.fillText(unit.name[0], 48, 51)
+                    }
+                    ctx.restore()
+                    badge.refresh()
+                  }
                   const key = `${unit.id}:portrait`
                   let face = unitImages.get(key)
                   if (!face) {
                     face = this.add.image(0, 0, texture).setDepth(1)
                     unitImages.set(key, face)
                   }
-                  face.setPosition(x + TILE / 2, y + 17).setDisplaySize(32, 32)
+                  const active = unit.id === selected || actingId === unit.id
+                  const radius = active ? 15 : 13
+                  // Keep the portrait clear of the troop counts in the row above.
+                  // On a hex grid the space beside a lone neighbour stays open.
+                  const offset = hex && above.length === 1 && !pose
+                    ? Math.sign(position.x - center(above[0]).x) * 15 : 0
+                  const cx = Phaser.Math.Clamp(position.x + offset, radius + 1, width - radius - 1)
+                  const clear = !above.length || (offset && Math.abs(cx - center(above[0]).x) >= 30 + radius)
+                  const cy = Math.max(radius + 1, y + (clear ? -7 : hex ? 12 : 9))
+                  const rim = active ? 0xffd475 : unit.guest ? 0x76dda2 : unit.side === 'ally' ? 0x74caff : 0xff826e
+                  rims.fillStyle(0x171722).fillCircle(cx, cy, radius + 1)
+                  rims.fillStyle(rim).fillCircle(cx, cy, radius)
+                  face.setTexture(texture).setPosition(cx, cy).setDisplaySize(radius * 2 - 4, radius * 2 - 4)
                     .setAlpha(unit.done ? 0.75 : 1).setVisible(true)
                 }
                 if (receiving) {

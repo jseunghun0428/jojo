@@ -1,5 +1,23 @@
 import { CELL_SIZE } from './grid.ts'
 
+// Rows run from back to front. Strength bands end at 25%, 50%, 75% and 100%.
+const ranks = {
+  shield: [[3], [2,3], [2,2,3], [3,3,3]],
+  infantry: [[1,2], [2,1,2], [2,3,2], [3,3,3]],
+  cavalry: [[1,1], [1,2], [1,2,2], [1,2,3]],
+  ranged: [[2], [2,2], [2,3], [3,4]],
+}
+
+export function expeditionFormation(kind: keyof typeof ranks, hp: number, maximum: number) {
+  if (hp <= 0 || maximum <= 0) return []
+  const rows = ranks[kind][Math.min(3, Math.ceil(hp * 4 / maximum) - 1)]
+  const gap = kind === 'ranged' ? 13 : kind === 'cavalry' ? 17 : 18
+  return rows.flatMap((count, row) => Array.from({length: count}, (_, i) => ({
+    x: CELL_SIZE / 2 + (i - (count - 1) / 2) * gap + (kind === 'infantry' && row % 2 ? 2 : 0),
+    y: 35 - (rows.length - 1 - row) * (rows.length === 2 ? 14 : 9),
+  })))
+}
+
 export function unitFormation(hp: number, fixedNine = false) {
   if (hp <= 0) return { positions: [], scale: 0 }
 

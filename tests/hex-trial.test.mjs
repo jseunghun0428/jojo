@@ -33,6 +33,8 @@ test('odd-r neighbors, pointy-top cell centers and gaps agree', () => {
   assert.equal(display.cellAt(p(1, display.center(p(0, 1)).y)), null)
   assert.equal(display.cellAt(display.center(p(3, 2))), null)
   assert.deepEqual(neighbors(odd, 'hex').map((cell) => facingBetween(odd, cell, 'hex')), ['right', 'down', 'down', 'left', 'up', 'up'])
+  assert.equal(facingBetween({x:1,y:2},{x:2,y:3},'hex'),'right')
+  assert.equal(facingBetween({x:2,y:3},{x:1,y:2},'hex'),'left')
 })
 
 test('movement uses the preview route and avoids costly or impassable hexes', () => {

@@ -158,7 +158,7 @@ button[aria-pressed="true"].secondary[aria-pressed="true"], .camp-tabs button[ar
   background: #e8d8b2;
   border-bottom: 2px solid #64513b;
 }
-.battle-tools { gap: 5px; }
+.battle-tools { gap: 5px; flex-wrap: wrap; }
 .battle-counts { gap: 14px; font-size: .79rem; }
 .initiative-queue {
   display: flex;
@@ -194,6 +194,7 @@ button[aria-pressed="true"].secondary[aria-pressed="true"], .camp-tabs button[ar
   border-radius: 0;
 }
 .classic-button:enabled:hover, .classic-button[aria-pressed="true"] { background: #f9e9c3; }
+.battle-tools .auto-battle[aria-pressed="true"] { background: #76332a; color: #fff2d1; }
 .battle-window :focus-visible { outline-color: #f0bd54; outline-offset: -3px; }
 .battle-toolbar :focus-visible, .battle-footer :focus-visible { outline-color: #76332a; }
 .battle-board { position: relative; display: grid; flex: 1 1 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; background: #38432d; }
@@ -342,4 +343,65 @@ input { accent-color: #dcb071; }
   .lineup-row { grid-template-columns: 1fr auto; }
   .topbar-inner { min-height: 58px; }
   .panel-heading { align-items: flex-start; }
+}
+
+/* 전투 화면 */
+#root:has(> .battle-main) .topbar-inner { min-height:36px; width:calc(100% - 28px); }
+#root:has(> .battle-main) .brand strong { font-size:1rem; }
+#root:has(> .battle-main) .brand .seal { display:none; }
+.battle-window .result-card { color:var(--ink); }
+.battle-window { --gold:#ebc781; --line:#756042; background:#171b21; color:#f1e6d2; border-color:var(--line); }
+.battle-window .battle-titlebar { background:linear-gradient(105deg,#35251e,#191d24 42%); border-bottom:1px solid var(--line); flex-wrap:wrap; gap:6px 14px; padding:7px 12px; color:var(--gold); }
+.battle-titlebar .battle-stage { margin:0; color:#cebda3; }
+.battle-titlebar .battle-tools { order:2; margin-left:auto; }
+.battle-titlebar .battle-counts { flex-wrap:wrap; color:#e8dfd0; }
+.battle-tools .classic-button,.command-strip button,.unit-panel>button,.battle-footer .classic-button {
+  color:#efe3ce; border:1px solid #756042; background:linear-gradient(#333841,#21262d);
+  border-radius:4px; padding:5px 10px; font-size:.8rem; box-shadow:none; min-height:30px;
+}
+.battle-tools .classic-button:hover:enabled,.command-strip button:hover:enabled,.unit-panel>button:hover,.battle-footer .classic-button:hover,.battle-tools .classic-button[aria-pressed=true] { color:#ffe4aa; background:#594329; border-color:var(--gold); }
+.battle-tools .auto-battle[aria-pressed=true],.danger { color:#fff1c8; background:#893d30; border-color:#edb16f; }
+.danger { padding:4px 8px; font-size:.82rem; }
+.unit-panel,.recent-log,.pause-label { position:absolute; z-index:2; color:#f8edda; background:#141920ee; border:1px solid var(--line); box-shadow:0 3px 14px #0005; }
+.unit-panel { right:10px; top:10px; width:fit-content; max-width:min(270px,40%); max-height:calc(100% - 20px); overflow:auto; }
+.unit-panel>button { position:absolute; top:6px; right:6px; padding:3px 6px; font-size:.72rem; }
+.unit-panel>button:only-child { position:static; }
+.unit-panel .battle-status { display:block; background:none; border:none; width:268px; max-width:100%; }
+.unit-panel .unit-header { padding-right:47px; color:var(--gold); }
+.unit-panel .unit-header .role-icon { width:41px; height:41px; }
+.unit-panel .battle-status :is(small,.meter,.unit-stats,.ability-status) { color:#ddd3c1; }
+.unit-panel .unit-details { background:transparent; }
+.recent-log,.pause-label { pointer-events:none; }
+.recent-log { bottom:10px; left:10px; max-width:48%; background:#131821b8; font-size:.76rem; line-height:1.55; padding:6px 10px; border:0; border-left:2px solid var(--gold); }
+.recent-log div { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.recent-log div:last-child { color:#ffe0a2; }
+.pause-label { left:50%; top:45%; transform:translateX(-50%); padding:10px 28px; color:var(--gold); }
+.battle-window .initiative-queue { background:#12161c; border-block:1px solid var(--line); padding:6px 12px; gap:9px; }
+.initiative-queue li { padding:0; background:#212d3d; border-color:#475260; border-left-color:#438ce8; }
+.initiative-queue li[data-side=enemy] { background:#392528; border-left-color:#dc5a50; }
+.initiative-queue li[data-side=guest] { background:#25352e; border-left-color:#52a875; }
+.initiative-queue li[aria-current=step] { border-color:var(--gold); background:#493923; }
+.initiative-queue li button { display:flex; gap:7px; align-items:center; padding:3px 9px 3px 4px; min-height:42px; color:#f5e7cc; border:0; background:transparent; font-size:.84rem; }
+.initiative-queue li button:hover { background:#ffffff18; }
+.initiative-queue small { font-size:.68rem; color:#decfb9; }
+.initiative-queue .role-icon { width:30px; height:30px; }
+.initiative-queue [aria-current] .role-icon { width:37px; height:37px; }
+.command-strip,.terrain-status { display:flex; gap:7px; align-items:center; padding:6px 12px; overflow-x:auto; white-space:nowrap; border:0; }
+.command-strip { background:linear-gradient(90deg,#29272a,#171b21); }
+.command-strip strong,.command-strip button.signature,.terrain-status strong { color:var(--gold); }
+.command-strip button { min-height:38px; font-weight:600; }
+.command-strip button.signature { border-color:var(--gold); }
+.command-strip button b { color:#ffcc88; }
+.command-strip .field-menu-note { color:#eee0c5; background:none; }
+.terrain-status { gap:15px; color:#e4d8c5; font-size:.77rem; }
+.battle-window .battle-footer { background:#242932; color:#f3dfbd; border-top:1px solid #46403a; padding:3px 12px; min-height:29px; }
+.battle-window .battle-history { color:#2a2118; }
+@media(max-width:800px),(max-height:650px) {
+  .battle-window .battle-titlebar { padding:4px 7px; gap:4px 9px; }
+  .battle-titlebar .battle-stage,.recent-log,.initiative-queue small { display:none; }
+  .battle-tools .classic-button,.command-strip button { font-size:.73rem; padding:3px 6px; min-height:28px; }
+  .battle-window .initiative-queue,.command-strip,.terrain-status { padding:3px 6px; gap:4px; }
+  .initiative-queue li button { min-height:32px; padding:2px 5px; }
+  .initiative-queue li .role-icon { width:25px; height:25px; }
+  .unit-panel { top:4px; right:4px; max-width:min(240px,60%); }
 }

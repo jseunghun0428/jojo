@@ -1,6 +1,6 @@
 import { countUse, freshStats, trigger, type DamageType } from './seven-stats.ts'
 import type { Battle, Unit } from './combat.ts'
-import { canAttack, basicPhysicalDamage, battleAttributes, movementCost, movementLimit, movementPath, reachable, unitAt } from './combat.ts'
+import { canAttack, basicPhysicalDamage, battleAttributes, facingBetween, movementCost, movementLimit, movementPath, reachable, unitAt } from './combat.ts'
 import { gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
 import type { Point } from './data.ts'
 import { BASE_MORALE, moraleBand, makeSevenState, passiveRules, sevenArts, sevenClasses, sevenOfficers, sevenRoleFor } from './seven-abilities.ts'
@@ -493,6 +493,11 @@ export function useSevenArt(battle: Battle, unit: Unit, id: string, aim: Point) 
     battle.burning=battle.burning?.filter(p=>distance(battle,p,center)>1)
   }
   if(unit.currentHP<=0 || sevenEffect(unit,'pin') && art.movement) return true
+  // Face the aim after advancing, before displacement effects change target positions.
+  if (art.power && targets.length) {
+    const point = aim.x === unit.x && aim.y === unit.y ? targets[0] : aim
+    unit.facing = facingBetween(unit,point,battle.grid)
+  }
   const impacts=[]
   for(const target of targets) {
     if(unit.currentHP<=0) break

@@ -96,8 +96,9 @@
   .seven-results summary { font-size:.8rem; }
 }
 
-[data-seven] .initiative-queue li small { color:#245273; }
-[data-seven] .initiative-queue li[data-side="enemy"] small { color:#863527; }
+[data-seven] .initiative-queue li small { color:#b8d9ff; }
+[data-seven] .initiative-queue li[data-side="enemy"] small { color:#ffb8a9; }
+[data-seven] .initiative-queue li[data-side="guest"] small { color:#b5e9bc; }
 [data-seven] .field-menu { max-height:100%; overflow:auto; }
 [data-seven] .battle-history ol { max-height:min(140px,15dvh); }
 .military-research .study-list small { color:#ecdbba; line-height:1.5; }

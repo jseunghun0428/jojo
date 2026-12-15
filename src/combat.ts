@@ -12,7 +12,7 @@ import { JO_FIRE_TERRAIN, joTerrainId } from './jo-game.ts'
 import type { JoProfile } from './jo-game.ts'
 import { TACTIC_ENERGY_COST, warArtEnergyCost, warArts } from './war-arts.ts'
 import type { BattleElement, WarArtId } from './war-arts.ts'
-import { gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
+import { cellCenter, gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
 import type { Grid } from './grid.ts'
 import { beginSevenTurn, finishSevenTurn, sevenAfterAttack, sevenAIPlan, sevenDamage, sevenEffect, sevenHit, sevenMovement, sevenPhysicalStats, sevenTravelCost, useSevenArt, walkSeven } from './seven-combat.ts'
 import { sevenClasses, sevenOfficers } from './seven-abilities.ts'
@@ -88,12 +88,17 @@ export type BattleAction =
   | { type: 'item'; unit: string; item: ItemId }
   | { type: 'wait'; unit: string }
   | { type: 'initiative-ai'; unit: string; day: number }
+  | { type: 'ally-ai'; unit: string; day: number }
   | { type: 'end' }
 
 export const FIRE_RANGE = 3
 export const key = ({ x, y }: Point) => `${x},${y}`
 export function facingBetween(from: Point, to: Point, grid?: Grid): Facing {
-  if (grid === 'hex' && from.y !== to.y) return from.y < to.y ? 'down' : 'up'
+  if (grid === 'hex' && from.y !== to.y) {
+    const a = cellCenter(from, grid), b = cellCenter(to, grid)
+    if (Math.abs(b.x - a.x) > Math.abs(b.y - a.y)) return b.x > a.x ? 'right' : 'left'
+    return b.y > a.y ? 'down' : 'up'
+  }
   if (from.x !== to.x) return from.x < to.x ? 'right' : 'left'
   return from.y < to.y ? 'down' : 'up'
 }
@@ -869,7 +874,7 @@ function automatedTurn(battle: Battle, units: Unit[], roll: () => number) {
       continue
     }
     const move = movementLimit(unit)
-    const limit = unit.behavior === 2 || (unit.pinnedUntil ?? 0) >= battle.round ? 0 : unit.behavior === 0 ? move : Infinity
+    const limit = unit.moved || unit.behavior === 2 || (unit.pinnedUntil ?? 0) >= battle.round ? 0 : unit.behavior === 0 ? move : Infinity
     const positions = reachable(battle, unit, limit)
     let plan: { position: typeof positions[number]; target: Unit } | undefined
     for (const position of positions) {
@@ -1060,11 +1065,13 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
   if (!unit || unit.done || unit.currentHP <= 0) return unchanged
   if (unit.seven && ['fire', 'warArt', 'extinguish', 'item'].includes(action.type)) return unchanged
   const player = unit.side === 'ally' && !unit.guest
-  if (action.type === 'initiative-ai') {
-    if (!initiative || player || pending || action.day !== battle.round) return unchanged
+  if (action.type === 'initiative-ai' || action.type === 'ally-ai') {
+    if (action.day !== battle.round) return unchanged
+    if (action.type === 'ally-ai' ? !player : !initiative || player || pending) return unchanged
     automatedTurn(battle, [unit], roll)
     const waited = !unit.done && unit.currentHP > 0
     unit.done = true
+    delete battle.pendingMove
     finishInitiativeTurn(battle, unit, waited)
     return { battle, inventory }
   }

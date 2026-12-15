@@ -7,6 +7,7 @@
     "dev": "node tools/start-game.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
+    "import:yeonggeol": "pwsh -NoProfile -File tools/import-yeonggeol.ps1",
     "import:jo": "node --experimental-strip-types tools/jo-assets/import.mjs",
     "import:jo-game": "node tools/jo-assets/game.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs"

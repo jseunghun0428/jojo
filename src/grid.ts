@@ -65,7 +65,7 @@ function roundAxial(q: number, r: number): Axial {
   return { q: roundedQ + 0, r: roundedR + 0 }
 }
 
-function cellCenter(point: Point, grid?: Grid): Point {
+export function cellCenter(point: Point, grid?: Grid): Point {
   if (grid !== 'hex') return { x: (point.x + 0.5) * CELL_SIZE, y: (point.y + 0.5) * CELL_SIZE }
   const { q, r } = toAxial(point)
   return { x: (q + r / 2 + 0.5) * CELL_SIZE, y: r * rowSpacing + radius }

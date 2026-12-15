@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CELL_SIZE } from '../src/grid.ts'
-import { unitFormation } from '../src/unit-formation.ts'
+import { expeditionFormation, unitFormation } from '../src/unit-formation.ts'
+
+test('expedition ranks use remaining strength and stay inside the tile', () => {
+  for (const [kind, counts] of Object.entries({
+    shield:[3,5,7,9], infantry:[3,5,7,9], cavalry:[2,3,5,6], ranged:[2,4,5,7],
+  })) {
+    assert.deepEqual(expeditionFormation(kind,0,4000),[])
+    for (const hp of [1,1000,1001,2000,2001,3000,3001,4000]) {
+      const slots = expeditionFormation(kind,hp,4000)
+      assert.equal(slots.length,counts[Math.ceil(hp/1000)-1])
+      assert.ok(slots.every(({x,y}) => x>0 && x<CELL_SIZE && y>0 && y<CELL_SIZE))
+    }
+  }
+})
 
 test('the map shows one soldier per 100 troops and keeps one for a surviving unit', () => {
   for (const [hp, count] of [[0, 0], [1, 1], [99, 1], [100, 1], [199, 1], [200, 2],

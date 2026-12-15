@@ -29,6 +29,33 @@ function finishOthers(battle,id) {
   assert.fail('initiative did not advance')
 }
 
+test('ally AI takes one initiative action and respects side, day and queue',()=>{
+  const a=unit('관우','ally',1), b=unit('등무','enemy',2,3,8000)
+  const battle=startInitiativeBattle(arena(a,b))
+  const action={type:'ally-ai',unit:a.id,day:1}
+  assert.equal(step(battle,{...action,day:2}),battle)
+  assert.equal(step(battle,{...action,type:'initiative-ai'}),battle)
+  const next=step(battle,action)
+  assert.ok(next.units[1].currentHP<b.currentHP)
+  assert.equal(initiativeQueue(next)[0].id,b.id)
+  assert.equal(step(next,action),next)
+  assert.equal(step(next,{...action,unit:b.id}),next)
+})
+
+test('ally AI finishes a manual move in place and leaves other allies ready',()=>{
+  const a=unit('관우','ally',1), b=unit('등무','enemy',7), c=unit('조조','ally',0)
+  for(const u of [a,b,c]) delete u.seven
+  const battle=step(arena(a,b,c),{type:'move',unit:a.id,to:{x:2,y:3}})
+  assert.equal(battle.pendingMove.unit,a.id)
+  const action={type:'ally-ai',unit:a.id,day:1}
+  const next=step(battle,action)
+  assert.equal(next.pendingMove,undefined)
+  assert.equal(next.units[0].x,2)
+  assert.ok(next.units[0].done)
+  assert.ok(!next.units[2].done)
+  assert.equal(step(next,action),next)
+})
+
 test('every playable officer and all enemy candidates have four-class abilities and valid default slots',()=>{
   const names=new Set([...officers.map(o=>o.name),...expeditionCampaign.stages.flatMap(s=>s.enemies.map(e=>e.name))])
   assert.equal(names.size,130)
@@ -79,9 +106,12 @@ test('cooldowns advance once per owner turn, independently; CD1 next turn and CD
   for(const [art,expected] of [['thrust',0],[signatureId('관우'),1]]) {
     const a=unit('관우','ally',1),b=unit('등무','enemy',2,3,8000)
     a.seven.loadout.arts=['thrust','sweep']
+    a.facing='left'
     let battle=startInitiativeBattle(arena(a,b))
     assert.equal(initiativeQueue(battle)[0].id,a.id)
     battle=step(battle,{type:'sevenArt',unit:a.id,art,target:{x:b.x,y:b.y}})
+    assert.equal(battle.events.find(event=>event.impact).impact.facing,'right')
+    assert.equal(battle.units[0].facing,'right')
     assert.equal(battle.units[0].seven.cooldowns[art],art==='thrust' ? 1 : 2)
     battle=finishOthers(battle,a.id)
     assert.equal(battle.units[0].seven.cooldowns[art],expected)
