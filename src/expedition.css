@@ -67,3 +67,47 @@
 .study-list section { display:flex; flex-direction:column; gap:10px; padding:16px; border:1px solid #796343; background:#302d23; border-radius:6px; }
 .study-list strong { color:#ffe2a6; }
 .study-list button { margin-top:auto; }
+
+.result-card.seven-report { width:min(570px,94%); max-height:94%; overflow:auto; box-sizing:border-box; }
+.seven-results { text-align:left; font-size:.88rem; font-variant-numeric:tabular-nums; margin:12px 0; }
+.seven-results details { border-top:1px solid #87593855; }
+.seven-results details details { margin-left:12px; }
+.seven-results summary { cursor:pointer; padding:9px 0; font-weight:700; }
+.seven-results p { line-height:1.5; }
+.seven-results > p { color:#853b24; font-weight:700; }
+
+[data-seven] .battle-status { max-height:32dvh; overflow:auto; overscroll-behavior:contain; }
+[data-seven] .battle-status .unit-details { min-width:0; overflow-wrap:anywhere; }
+[data-seven] .terrain-status { align-content:start; position:sticky; top:0; align-self:start; }
+[data-seven] .battle-counts, .troop-assignment { flex-wrap:wrap; }
+.ability-status summary { cursor:pointer; font-weight:700; }
+.ability-status p { margin:.45rem 0; }
+.ability-status small { display:block; white-space:normal; line-height:1.5; }
+.seven-effects { display:flex; gap:4px; flex-wrap:wrap; }
+.seven-effects span { border:1px solid #a68b62; background:#fff0cc; padding:2px 5px; }
+[data-seven] .result-overlay { z-index:5; grid-template:minmax(0,1fr) / minmax(0,1fr); }
+[data-seven] .seven-report { overscroll-behavior:contain; }
+@media(max-width:600px) {
+  [data-seven] .battle-counts { gap:3px 9px; }
+  [data-seven] .battle-titlebar h1 { font-size:1rem; }
+  [data-seven] .battle-status .unit-details, [data-seven] .terrain-status { padding:6px; }
+  [data-seven] .battle-status .meter { grid-template-columns:auto minmax(0,1fr) auto; }
+  [data-seven] .seven-report { width:98%; max-height:98%; padding:8px; }
+  .seven-results summary { font-size:.8rem; }
+}
+
+[data-seven] .initiative-queue li small { color:#245273; }
+[data-seven] .initiative-queue li[data-side="enemy"] small { color:#863527; }
+[data-seven] .field-menu { max-height:100%; overflow:auto; }
+[data-seven] .battle-history ol { max-height:min(140px,15dvh); }
+.military-research .study-list small { color:#ecdbba; line-height:1.5; }
+@media(min-width:601px) {
+  [data-seven] .field-menu[data-grid="hex"] { max-height:calc(100% - 16px); width:min(185px,40%); }
+}
+
+/* Keep focus scrolling inside the map or details, not on the fixed battle shell. */
+@media(min-height:481px) {
+  #root:has(> .battle-main > [data-seven]) { overflow:clip; }
+}
+[data-seven] .board-viewport { position:relative; }
+[data-seven] .board-viewport .sr-only { top:0; left:0; }

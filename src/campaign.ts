@@ -1,3 +1,4 @@
+import { medicReturn } from './seven-stats.ts'
 import { resolveDeployment, ships, siegeEquipment } from './deployments.ts'
 import type { Loadout } from './deployments.ts'
 import { DRAFT_LIMIT, FIELD_LIMIT, STAGE_COUNT, enemyKindFor, items, officerById, officers, recommendedIds, starterIds, stageDeployment, treasureById, treasures } from './data.ts'
@@ -259,7 +260,7 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
         }
         settled.troopAssignments = assignments
         const lost = losses - (state.troopLosses ?? 0)
-        settled.troopLosses = losses - Math.floor(lost * (state.research?.medic ?? 0) / 20)
+        settled.troopLosses = losses - medicReturn(lost, state.research?.medic)
       }
       if (data.expedition && state.stage === STAGE_COUNT) {
         return { ...settled, phase: 'complete', battle: null, gold: state.gold + data.stages[state.stage - 1].reward }

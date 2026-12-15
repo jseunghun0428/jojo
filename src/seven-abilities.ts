@@ -13,7 +13,7 @@ export function moraleBand(value = BASE_MORALE) {
 }
 
 export const sevenClasses = {
-  shield: { name: '방패병', role: 'shieldInfantry', attack: 13, defense: 12, move: 3, range: 1, initiative: 0 },
+  shield: { name: '방패병', role: 'shieldInfantry', attack: 15, defense: 14, move: 3, range: 1, initiative: 0 },
   spear: { name: '창병', role: 'pikeman', attack: 16, defense: 7, move: 4, range: 1, initiative: 10 },
   cavalry: { name: '기병', role: 'lightCavalry', attack: 18, defense: 5, move: 6, range: 1, initiative: 20 },
   crossbow: { name: '노병', role: 'crossbowman', attack: 15, defense: 4, move: 4, range: 2, initiative: 0 },
@@ -25,7 +25,7 @@ export type SevenEffect = { kind: SevenEffectKind; value: number; until: number;
 export type SevenState = {
   loadout: SevenLoadout; cooldowns: Record<string, number>; effects: SevenEffect[]; turn: number; begunRound: number
   healed: number; survived: boolean; moved: number; lastArt?: string; lastSchool?: string; lastTarget?: string
-  moraleLosses?: number
+  moraleLosses?: number; previousCell?: {x:number;y:number}
   charged?: boolean; hurt?: boolean; daily: Record<string, number>; pinImmuneUntil: number
 }
 type Passive = { description: string; attack?: number; guard?: number; condition?: string; aura?: number; flag?: string }
@@ -142,7 +142,7 @@ export type SevenArt = {
   heal?: number; morale?: number; selfMorale?: number; cleanse?: boolean; removeBuff?: boolean; fire?: boolean
   push?: boolean; movement?: 'approach' | 'through' | 'retreat' | 'rescue' | 'displace'; requirement?: 'forest' | 'water'
   pierce?: number; hits?: number; trap?: boolean; terrainBonus?: boolean; healthyBonus?: boolean; actedBonus?: boolean
-  extinguish?: boolean
+  extinguish?: boolean; selfCleanse?: boolean; beforeDamage?: boolean
 }
 const templates: Record<string, Omit<SevenArt, 'name'>> = {
   strike: { cooldown: 2, range: 1, target: 'enemy', school: 'physical', power: 150 },
@@ -378,13 +378,16 @@ for (const row of roster.split('\n')) {
   sevenOfficers[name] = { troop: troop as SevenClass, trait: { name: trait, rule }, art: { ...templates[template], name: art }, stats: stats?.split(',').map(Number) }
 }
 const tune = (name: string, patch: Partial<SevenArt>) => Object.assign(sevenOfficers[name].art, patch)
+tune('만총', { effects: { guard: 18 } })
+tune('심배', { selfEffects: { counter: 15 } })
+tune('진태', { morale: 5 })
 tune('조조', { morale: 10 }); tune('관우', { healthyBonus: true, power: 135 })
-tune('곽가', { power: 110, effects: { attack: -15, defense: -15 } })
+tune('곽가', { beforeDamage: true, power: 110, effects: { attack: -15, defense: -15 } })
 tune('조인', { selfEffects: { guard: 20 } }); tune('장료', { power: 115, effects: { defense: -15 }, morale: -10 })
 tune('우금', { range: 0, radius: 1, maxTargets: 3 }); tune('순욱', { cleanse: true })
 tune('허저', { cooldown: 2, power: 135 }); tune('서황', { power: 135, removeBuff: true })
 tune('장합', { cooldown: 2, power: 120, selfEffects: { guard: 10 } }); tune('등애', { terrainBonus: true })
-tune('하후돈', { power: 135 }); tune('장비', { power: 55, effects: { attack: -15 } })
+tune('하후돈', { selfCleanse: true, power: 135 }); tune('장비', { power: 55, effects: { attack: -15 } })
 tune('마초', { push: true }); tune('감녕', { power: 115, morale: -15 })
 tune('능통', { power: 115, selfEffects: { guard: 10 } }); tune('손책', { selfMorale: 10 })
 tune('한당', { cooldown: 2, power: 115, selfEffects: { guard: 10 } }); tune('정봉', { cooldown: 2, power: 115, effects: { attack: -15 } })
@@ -461,6 +464,8 @@ export function sevenArtDescription(art: SevenArt) {
   for (const [key, value] of Object.entries(art.effects ?? {})) text.push(`${labels[key as SevenEffectKind]} ${value > 0 ? '+' : ''}${value}${key === 'move' ? '칸' : ['pin', 'immune', 'noCounter'].includes(key) ? '' : '%'}`)
   if (art.morale) text.push(`대상 사기 ${art.morale > 0 ? '+' : ''}${art.morale}`)
   if (art.selfMorale) text.push(`자신·인접 아군 사기 +${art.selfMorale}`)
+  if (art.selfCleanse) text.push('자신의 약화·저지 해제')
+  if (art.beforeDamage) text.push('피해 전에 약화 적용')
   if (art.cleanse) text.push('약화·저지 해제')
   if (art.removeBuff) text.push('방어 강화 제거')
   if (art.fire) text.push('발화')

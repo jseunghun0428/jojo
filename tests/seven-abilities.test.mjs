@@ -1,11 +1,12 @@
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { officers } from '../src/data.ts'
 import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
-import { battleAttributes, initiativeQueue, movementLimit, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
-import { defaultSevenLoadout, passiveRules, sevenArtDescription, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, validSevenLoadout } from '../src/seven-abilities.ts'
-import { addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, prepareSevenUnit, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
+import { battleAttributes, forecastAttack, initiativeQueue, movementLimit, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
+import { defaultSevenLoadout, passiveRules, sevenArtDescription, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
+import { addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
 
 const empty = () => ({ traits: [null,null], arts: [null,null] })
 function unit(name, side, x, y=3, hp=4000) {
@@ -190,6 +191,7 @@ test('charges cannot cross blocked routes, breakthrough keeps distinct positions
   trapped.sevenTraps=[{x:2,y:3,source:trapped.units[1].id,side:'enemy'}]
   const next=step(trapped,{type:'move',unit:trapped.units[0].id,to:{x:2,y:3}})
   assert.ok(next.units[0].currentHP<4000)
+  assert.equal(next.units[1].stats.trap,4000-next.units[0].currentHP)
   assert.equal(next.pendingMove,undefined)
   assert.equal(next.sevenTraps.length,0)
   assert.equal(step(next,{type:'cancel-move',unit:next.units[0].id}),next)
@@ -209,6 +211,8 @@ test('a lethal movement trap advances initiative and old saves recover without s
   old.sevenTraps=[]
   resumeInitiativeBattle(old)
   const moved=step(battle,{type:'move',unit:mover.id,to:{x:2,y:3}})
+  assert.equal(moved.units[2].stats.trap,1)
+  assert.equal(moved.units[2].stats.kills,1)
   for(const state of [old,moved]){
     assert.equal(state.units[0].currentHP,0)
     assert.equal(state.pendingMove,undefined)
@@ -373,4 +377,152 @@ test('opening guard, charm, and persuasion affect the intended units',()=>{
   assert.ok(useSevenArt(fight,foe,signatureId(foe.name),ally))
   assert.equal(ally.morale,20)
   assert.equal(ally.seven.effects.find(e=>e.source===foe.id && e.kind==='defense').value,-12)
+})
+
+test('all 318 entries resolve, every art casts and agrees with preview',()=>{
+  assert.deepEqual([sevenOfficers,subTraits,subArts].map(x=>Object.keys(x).length),[137,18,26])
+  for(const trait of Object.values(subTraits)) assert.ok(trait.description)
+  const rows=Object.entries(sevenOfficers).map(([name,o])=>[name,signatureId(name),o.art])
+  for(const [id,art] of Object.entries(subArts))
+    rows.push([Object.keys(sevenOfficers).find(n=>!art.troop || sevenOfficers[n].troop===art.troop),id,art])
+  for(const [name,id,art] of rows) {
+    assert.ok(passiveRules[sevenOfficers[name].trait.rule].description)
+    assert.ok(validSevenLoadout(name,defaultSevenLoadout(name)))
+    assert.ok([1,2].includes(art.cooldown) && sevenArtDescription(art))
+    const a=unit(name,'ally',3), b=unit('조조','enemy',4), c=unit('유비','ally',2)
+    if(subArts[id]) a.seven.loadout.arts[0]=id
+    const fight=arena(a,b,c)
+    fight.map[3]='...fr.......'
+    fight.burning=[{x:3,y:3,round:1}]
+    a.currentHP=c.currentHP=3000
+    const aim=sevenArtTargets(fight,a,id)[0]
+    assert.ok(aim,id)
+    const preview=sevenArtPreview(fight,a,id,aim)
+    assert.ok(preview.length<=(art.maxTargets??1))
+    assert.ok(useSevenArt(fight,a,id,aim),id)
+    assert.equal(a.seven.cooldowns[id],art.cooldown)
+    for(const row of preview) if(art.power) assert.equal(row.damage,row.target.hp-row.target.currentHP,id)
+  }
+})
+
+test('camp, competition, physical school and terrain passives have strict boundaries',()=>{
+  for(const name of ['한거자','원담','장패','곽회','관우','안량','서영']){
+    const a=unit(name,'ally',3), b=unit('조조','enemy',4), c=unit('유비','ally',2)
+    const fight=arena(a,b,c)
+    const hit=(ctx={normal:true})=>sevenDamage(fight,a,b,ctx)
+    const base=hit(), taken=sevenDamage(fight,b,a)
+    if(name==='한거자'){
+      fight.map[3]='.....c......'; assert.equal(hit(),base)
+      fight.map[3]='.....B......'; assert.ok(hit()>base)
+    }else if(name==='원담'){
+      b.seven.daily.kill=1; assert.equal(hit(),base)
+      c.seven.daily.kill=1; assert.ok(hit()>base)
+      fight.round++; assert.equal(hit(),base)
+    }else if(['장패','곽회'].includes(name)){
+      for(const tile of 'GBcMfp'){
+        fight.map[3]='...'+tile+'........'
+        assert.equal(hit()>base,'Mfp'.includes(tile))
+        assert.equal(sevenDamage(fight,b,a)<taken,'Mfp'.includes(tile))
+      }
+    }else if(name==='서영'){
+      const ctx={school:'strategy',artId:'fire'}, magic=hit(ctx)
+      b.currentHP--; assert.equal(hit(ctx),magic); assert.ok(hit()>base)
+    }else{
+      assert.ok(hit({artId:'strike'})>base)
+      const counter=hit({counter:true})
+      b.currentHP=1999
+      const plain=hit({counter:true})
+      b.currentHP=2000
+      assert.ok(Math.abs(hit({counter:true})-plain)<=12 && counter>0)
+    }
+  }
+})
+
+test('statistics use actual casualties, keep shares disjoint and survive campaign storage',t=>{
+  const a=unit('관우','ally',3), b=unit('조조','enemy',4), c=unit('유비','enemy',5)
+  const fight=arena(a,b,c)
+  addSevenEffect(fight,c,b,'protect',30)
+  c.currentHP=20
+  sevenHit(fight,a,b,1000,false,'physical')
+  assert.equal(a.stats.physical,720)
+  assert.equal(c.stats.shared,20)
+  assert.equal(a.stats.kills,1)
+  assert.equal(healSeven(fight,b,b,40),700)
+  assert.equal(b.stats.healed,700)
+  const before=structuredClone(fight)
+  sevenArtPreview(fight,a,signatureId(a.name),b)
+  assert.deepEqual(fight,before)
+  const state=reduce(lobby(),{type:'deploy'})
+  const u=state.battle.units[0], v=state.battle.units.find(x=>x.side!==u.side)
+  sevenHit(state.battle,u,v,99999,true,'fire')
+  assert.equal(u.stats.fire,v.hp)
+  const storage=new Map()
+  const old=globalThis.localStorage
+  globalThis.localStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}
+  t.after(()=>{globalThis.localStorage=old})
+  saveCampaign(state,'expedition')
+  assert.deepEqual(loadCampaign('expedition').battle.units[0].stats,u.stats)
+  state.battle.result='loss'
+  assert.equal(reduce(state,{type:'retry'}).battle.units[0].stats.dealt,0)
+})
+
+test('planning respects hidden traps and leaves statistics and positions intact',()=>{
+  const a=unit('하후연','ally',2), b=unit('조조','enemy',6), fight=arena(a,b)
+  b.currentHP=10
+  const initial=structuredClone(fight)
+  const choice=sevenAIPlan(fight,a)
+  assert.ok(choice.path.length && (choice.target || choice.id))
+  assert.deepEqual(fight,initial)
+  fight.sevenTraps=[{...choice.path[0],source:b.id,side:'enemy'}]
+  assert.deepEqual(sevenAIPlan(fight,a),choice)
+})
+
+test('catalogs agree with registered names, passive text, cooldown and range',()=>{
+  const catalog=name=>readFileSync(new URL('../'+name+'-목록.md',import.meta.url),'utf8')
+  const traits=catalog('특기'), arts=catalog('전법')
+  for(const [name,o] of Object.entries(sevenOfficers)){
+    assert.ok(traits.includes([name,o.trait.name,passiveRules[o.trait.rule].description].join(' | ')),name)
+    assert.ok(arts.includes([name,o.art.name,o.art.cooldown+'턴',o.art.range].join(' | ')),name)
+  }
+  for(const t of Object.values(subTraits)) assert.ok(traits.includes(t.name+' | '+t.description),t.name)
+  for(const a of Object.values(subArts)) assert.ok(arts.includes([a.name,a.cooldown+'턴',a.range].join(' | ')),a.name)
+})
+
+test('direct forecasts include lethal survival and actual redirected troops',()=>{
+  const a=unit('관우','ally',2), b=unit('조조','enemy',3), c=unit('유비','enemy',4)
+  const fight=arena(a,b,c)
+  addSevenEffect(fight,c,b,'protect',30)
+  const predicted=forecastAttack(fight,a,b)
+  assert.equal(a.stats.dealt,0)
+  const [source,target,guard]=step(fight,{type:'attack',unit:a.id,target:b.id}).units
+  assert.equal(target.stats.received,predicted.damage)
+  assert.equal(source.stats.dealt,predicted.damage+guard.stats.shared)
+  assert.equal(source.stats.attacks,1)
+  const survivor=unit(Object.keys(sevenOfficers).find(n=>sevenOfficers[n].trait.rule==='immortal'),'enemy',3)
+  survivor.currentHP=2
+  assert.equal(forecastAttack(arena(a,survivor),a,survivor).damage,1)
+  assert.equal(survivor.seven.survived,false)
+})
+
+test('fire ticks credit the caster, extinguish removes tiles, blocked pushes include collision',()=>{
+  const a=unit('주유','ally',2), b=unit('조조','enemy',3)
+  const fight=arena(a,b)
+  fight.initiative={order:[a.id,b.id],index:0}
+  a.seven.loadout.arts=['fire','extinguish']
+  const burned=step(fight,{type:'sevenArt',unit:a.id,art:'fire',target:b})
+  const [caster,target]=burned.units
+  assert.ok(caster.stats.fire>0 && caster.stats.strategy>0)
+  assert.equal(caster.stats.dealt,target.stats.received)
+  fight.burning=burned.burning
+  assert.ok(useSevenArt(fight,a,'extinguish',b))
+  assert.equal(fight.burning.length,0)
+  const p=unit('관우','ally',2), t=unit('조조','enemy',3)
+  p.seven.loadout.arts=['push',null]
+  const wall=arena(p,t)
+  wall.map[3]='....W.......'
+  const preview=sevenArtPreview(wall,p,'push',t)[0]
+  assert.ok(useSevenArt(wall,p,'push',t))
+  assert.equal(t.x,3)
+  assert.equal(p.stats.physical,preview.damage)
+  assert.equal(t.stats.received,p.stats.physical)
 })

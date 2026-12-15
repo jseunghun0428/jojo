@@ -592,15 +592,16 @@ export default function BattleMap(props: MapProps) {
                 const enemyOfficer = expedition && unit.side === 'enemy' && unit.enemyKind === 'officer'
                 const formation = unitFormation(unit.currentHP, expedition)
                 drawUnit(graphics, expedition ? { ...unit, role: expeditionModels[expeditionTroopFor(unit.role)] } : unit, x, y - 2, unit.id === selected, frame ? undefined : formation, facing, [0, 2, 0, -2][step])
-                if (enemyOfficer) {
+                if (expedition) {
                   let name = resultLabels.get(unit.id + ':name')
                   if (!name) {
-                    name = this.add.text(0, 0, unit.name, { fontFamily: '"Malgun Gothic", sans-serif', fontSize: '10px',
-                      fontStyle: 'bold', color: '#ffecda', stroke: '#3d211b', strokeThickness: 3, resolution: renderScale }).setOrigin(.5, .5).setDepth(1)
+                    name = this.add.text(0, 0, unit.name, { fontFamily: '"Malgun Gothic", sans-serif', fontSize: '12px',
+                      fontStyle: 'bold', color: unit.side === 'ally' ? '#dcf6ff' : '#ffecda', stroke: unit.side === 'ally' ? '#132e42' : '#3d211b', strokeThickness: 3, resolution: renderScale }).setOrigin(.5, .5).setDepth(1)
                     resultLabels.set(unit.id + ':name', name)
                   }
-                  name.setPosition(position.x, y + 3).setVisible(true)
-                } else if (frame && formation.positions.length) {
+                  name.setText(unit.name).setPosition(position.x, y + 34).setVisible(true)
+                }
+                if (!enemyOfficer && frame && formation.positions.length) {
                   const attackSheet = !!combatFrame && poseType === 'attack'
                   const specialSheet = !!combatFrame && poseType === 'special'
                   const frameSize = attackSheet ? 64 : FRAME_SIZE
@@ -660,7 +661,7 @@ export default function BattleMap(props: MapProps) {
                     fontSize: '10px',
                     resolution: renderScale,
                     fontStyle: 'bold',
-                    padding: { x: 3, y: 0 },
+                    padding: { x: expedition ? 1 : 3, y: 0 },
                     backgroundColor: '#181b16',
                   }
                   label = {
@@ -672,7 +673,7 @@ export default function BattleMap(props: MapProps) {
                 const color = unit.id === selected ? '#ffe1a0' : unit.side === 'ally' ? '#d2f4ff' : '#ffc7b8'
                 const className = kind ? (expedition ? expeditionTroopClasses[expeditionTroopFor(unit.role)] : troopClasses[kind]) : '분류 보류'
                 label.hp.setText(String(unit.currentHP)).setPosition(x + TILE - 3, y + 55).setColor(color).setVisible(true)
-                label.className.setText(`${unit.name} ${className}`).setScale(1)
+                label.className.setText(expedition ? className : `${unit.name} ${className}`).setScale(1)
                   .setPosition(x + 3, y + 55).setColor(color).setVisible(true)
                 const availableWidth = TILE - 8 - label.hp.width
                 label.className.setScale(Math.min(1, availableWidth / label.className.width), 1)

@@ -1,3 +1,4 @@
+import { SevenResults } from './SevenResults.tsx'
 import { navalLessons, navalTraining, resolveDeployment, ships, siegeEquipment } from './deployments.ts'
 import type { Loadout } from './deployments.ts'
 import { TACTIC_ENERGY_COST, warArtEnergyCost, warArts } from './war-arts.ts'
@@ -234,14 +235,26 @@ function UnitDetails({ unit, map, terrainNames, grid, enemyResearch }: { enemyRe
     {status && <p className="unit-stats">상태 · {status}</p>}
     <p className="unit-stats">레벨 {unit.level ?? 1} · 공격 {attack} · 방어 {defense}</p>
     <p className="unit-stats">이동 {movementLimit(unit)} · 사거리 {attackRangeLabel(unit, grid)}</p>
-    {unit.seven && <details className="ability-status">
+    {unit.seven && unit.seven.effects.length > 0 && <p className="unit-stats seven-effects">
+      {unit.seven.effects.map((effect, index) => {
+        const label = ({ attack: '공격', defense: '방어', guard: '피해 감소', move: '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', noCounter: '반격 봉쇄', mark: '표식', link: '연결', protect: '호위' }[effect.kind])
+        const amount = ['pin','immune','noCounter'].includes(effect.kind) ? ''
+          : ` ${effect.value > 0 ? '+' : ''}${effect.value}${effect.kind === 'move' ? '칸' : '%'}`
+        return <span key={index}>{label}{amount} · {effect.until > unit.seven!.turn ? '다음 행동까지' : '이번 행동까지'}</span>
+      })}
+    </p>}
+    {unit.seven && <details className="ability-status" onToggle={event => {
+      const details = event.currentTarget
+      const panel = details.closest('.battle-status')
+      if (panel && details.open) panel.scrollTop += details.getBoundingClientRect().top - panel.getBoundingClientRect().top
+    }}>
       <summary>특기·전법 상세 · {sevenArts(unit.name, unit.seven).map(({ id, art }) => `${art.name} ${unit.seven!.cooldowns[id] || '준비'}`).join(' / ')}</summary>
-      <p title={passiveRules[sevenOfficers[unit.name].trait.rule].description}>전용 특기 · {sevenOfficers[unit.name].trait.name}</p>
-      {unit.seven.loadout.traits.map((id, slot) => <p key={slot} title={id ? subTraits[id].description : undefined}>서브 특기 {slot + 1} · {id ? subTraits[id].name : '없음'}</p>)}
-      {sevenArts(unit.name, unit.seven).map(({ id, art }) => <p key={id} title={sevenArtDescription(art)}>{art.name} · {(unit.seven!.cooldowns[id] ?? 0) > 0 ? `남은 ${unit.seven!.cooldowns[id]}턴` : '사용 가능'} / {art.cooldown}턴</p>)}
+      <p>전용 특기 · {sevenOfficers[unit.name].trait.name}<small>{passiveRules[sevenOfficers[unit.name].trait.rule].description}</small></p>
+      {unit.seven.loadout.traits.map((id, slot) => <p key={slot}>서브 특기 {slot + 1} · {id ? subTraits[id].name : '없음'}{id && <small>{subTraits[id].description}</small>}</p>)}
+      {sevenArts(unit.name, unit.seven).map(({ id, art }) => <p key={id}>{art.name} · {(unit.seven!.cooldowns[id] ?? 0) > 0 ? `남은 ${unit.seven!.cooldowns[id]}턴` : '사용 가능'}<small>{sevenArtDescription(art)}</small></p>)}
       {unit.side === 'enemy' && enemyResearch && <p>적군 연구 · {researchSummary(enemyResearch)}</p>}
       <p>전투 중 회복 {unit.seven.healed}/{Math.floor(unit.hp * .2)}명</p>
-      {!!unit.seven.effects.length && <p>효과 · {unit.seven.effects.map(effect => ({ attack: '공격', defense: '방어', guard: '피해 감소', move: '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', noCounter: '반격 봉쇄', mark: '표식', link: '연결', protect: '호위' }[effect.kind])).join(' · ')}</p>}
+
     </details>}
   </div>
 }
@@ -455,7 +468,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
     : selected?.done ? '이 장수는 이번 턴의 행동을 마쳤습니다.'
     : '지도에서 장수를 선택하세요.'
 
-  return <section className="battle-window" aria-label="전투" onContextMenuCapture={(event) => {
+  return <section className="battle-window" data-seven={data.expedition || undefined} aria-label="전투" onContextMenuCapture={(event) => {
     event.preventDefault()
     if (battle.result || animating || turnPrompt.current?.open) return
     cancel()
@@ -512,9 +525,9 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
         data-up={active.y >= height / 2}
         style={{ '--column': active.x, '--row': active.y, '--columns': width, '--rows': height } as CSSProperties}
         role="group"
-        aria-label={mode === 'items' ? '도구' : mode === 'tactics' ? '책략' : mode === 'warArts' ? '전법' : `${active.name} 명령`}
+        aria-label={mode === 'items' ? '도구' : mode === 'tactics' ? '책략' : (mode === 'warArts' || mode === 'sevenArts') ? '전법' : `${active.name} 명령`}
       >
-        <strong>{mode === 'items' ? '도구' : mode === 'tactics' ? '책략' : mode === 'warArts' ? '전법' : active.name}</strong>
+        <strong>{mode === 'items' ? '도구' : mode === 'tactics' ? '책략' : (mode === 'warArts' || mode === 'sevenArts') ? '전법' : active.name}</strong>
         {mode === 'sevenArts' && active.seven ? <>
           <span className="field-menu-note">전용 1개 + 서브 2개 · 개별 쿨타임</span>
           {sevenArts(active.name, active.seven).map(({ id, art }) => {
@@ -549,10 +562,11 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
         </>}
       </div>}
       {battle.result && <div className="result-overlay">
-        <div className="result-card" role="status">
+        <div className={data.expedition ? "result-card seven-report" : "result-card"} role="status">
           <span>{stageName}</span>
           <h2>{battle.result === 'win' ? '승리' : '패배'}</h2>
-          <p>{battle.result === 'win' ? (trialStage ? objective : `${objective} · 보상 ${stage.reward} G`) : '총대장이 쓰러졌습니다.'}</p>
+          <p>{battle.result === 'win' ? (trialStage || data.expedition ? objective : `${objective} · 보상 ${stage.reward} G`) : '총대장이 쓰러졌습니다.'}</p>
+          {data.expedition && <SevenResults battle={battle} reward={stage.reward} />}
           {battle.result === 'win' && clear && <ul className="experience-results" aria-label="클리어 점수">
             <li>클리어 기본 {clear.basePoints}점</li>
             <li>일반 병사 격파 {clear.soldierPoints}점</li>
@@ -622,6 +636,8 @@ function MilitaryResearch({ state, dispatch }: Pick<ScreenProps, 'state' | 'disp
       return <section key={id}>
         <strong>{study.name} · Lv.{level}/{study.max}</strong>
         <p>단계당 {study.effect}</p>
+        {id === 'capacity' && <small>현재 상한 {troopCapacity(state).toLocaleString('ko-KR')}명 · 병력은 따로 배치하세요.</small>}
+        {!complete && <small>{state.gold < cost ? `군자금 ${cost - state.gold} G 부족` : `연구 후 잔액 ${state.gold - cost} G`}</small>}
         <button className="secondary" disabled={complete || state.gold < cost}
           aria-label={study.name + (complete ? ' 연구 완료' : ' 연구 ' + cost + ' G')}
           onClick={() => dispatch({ type: 'research', id })}>{complete ? '연구 완료' : '연구 · ' + cost + ' G'}</button>
