@@ -46,7 +46,7 @@ export function paintStrike(g: Phaser.GameObjects.Graphics, hit: BattleImpact, u
   const angle = Math.atan2(dy, dx)
   const t = Math.min(1, time / contact)
   const color = hit.element === 'water' ? 0x9ce6ff : hit.element === 'fire' ? 0xff913f
-    : hit.element === 'earth' ? 0xcbae7c : hit.technique === '연계 공격' ? 0xffda77 : 0xf6eed6
+    : hit.element === 'earth' ? 0xcbae7c : 0xf6eed6
   if (t < 1 && troop === 'ranged' && hit.kind !== 'fire') {
     const volley = hit.technique ? 5 : 2
     for (let i = 0; i < volley; i++) {

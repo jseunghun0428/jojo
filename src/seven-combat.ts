@@ -2,9 +2,10 @@ import type { Battle, Unit } from './combat.ts'
 import { basicPhysicalDamage, battleAttributes, movementCost, movementLimit, movementPath, reachable, unitAt } from './combat.ts'
 import { gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
 import type { Point } from './data.ts'
-import { makeSevenState, passiveRules, sevenArts, sevenClasses, sevenOfficers, sevenRoleFor } from './seven-abilities.ts'
+import { BASE_MORALE, moraleBand, makeSevenState, passiveRules, sevenArts, sevenClasses, sevenOfficers, sevenRoleFor } from './seven-abilities.ts'
 import type { SevenArt, SevenEffectKind, SevenLoadout } from './seven-abilities.ts'
 
+const researchFor = (battle: Battle, unit: Unit) => unit.side === 'ally' ? battle.research : battle.enemyResearch
 const distance = (battle: Battle, a: Point, b: Point) => gridDistance(a, b, battle.grid)
 const adjacent = (battle: Battle, unit: Unit, same = true) => battle.units.filter(u => u !== unit && u.currentHP > 0 && (u.side === unit.side) === same && distance(battle, unit, u) === 1)
 const rule = (unit: Unit) => unit.seven ? sevenOfficers[unit.name]?.trait.rule : undefined
@@ -53,7 +54,7 @@ export function sevenTravelCost(map: readonly string[], point: Point, unit: Unit
   return ['f','p','M'].includes(map[point.y]?.[point.x]) && (has(unit,'trail') || rule(unit)==='terrain') ? Math.max(1,base-1) : base
 }
 
-type DamageContext = { power?: number; school?: 'physical' | 'strategy'; normal?: boolean; counter?: boolean; linked?: boolean; fire?: boolean; artId?: string; targets?: number; pierce?: number }
+type DamageContext = { power?: number; school?: 'physical' | 'strategy'; normal?: boolean; counter?: boolean; fire?: boolean; artId?: string; targets?: number; pierce?: number }
 function condition(battle: Battle, source: Unit, target: Unit, name: string | undefined, context: DamageContext) {
   const r = source.currentHP / source.hp, t = target.currentHP / target.hp
   switch(name) {
@@ -118,7 +119,7 @@ function outgoing(battle: Battle, source: Unit, target: Unit, context: DamageCon
   if(has(source,'martial') && context.artId && context.school!=='strategy') bonus+=10
   if(has(source,'strategist') && context.school==='strategy') bonus+=10
   if(has(source,'pursuit') && target.currentHP<=target.hp/2) bonus+=15
-  if(has(source,'cooperate') && context.linked) bonus+=15
+  if(has(source,'cooperate') && context.normal && condition(battle,source,target,'paired',context)) bonus+=15
   if(rule(source)==='surrounded') bonus+=Math.min(15,adjacent(battle,source,false).length*5)
   if(rule(source)==='momentum' && context.school!=='strategy') bonus+=Math.min(16,state.moved*4)
   if(rule(source)==='hybrid' && context.artId && state.lastSchool && state.lastSchool!==context.school) bonus+=15
@@ -153,24 +154,42 @@ function mitigation(battle: Battle, target: Unit, source: Unit, context: DamageC
   if(friends.some(u=>rule(u)==='defenseAura') && buffed(target)) values.push(5)
   let multiplier=values.reduce((n,value)=>n*(1-value/100),1)
   if(friends.some(u=>rule(u)==='tyranny')) multiplier*=1.05
-  return Math.max(.65,multiplier)
+  const research = researchFor(battle, target)
+  const artGuard = context.artId ? 3 * (research?.spirit ?? 0) : 0
+  const reduction = artGuard + 2 * (research?.defense ?? 0) + 3 * (research?.[`${sevenTroop(target)}Defense`] ?? 0)
+  return Math.max(.35, Math.max(.65,multiplier) * (1 - reduction / 100) * (1 + moraleBand(target.morale).taken / 100))
 }
 export function sevenDamage(battle: Battle, source: Unit, target: Unit, context: DamageContext={}) {
   const stats=sevenPhysicalStats(source), defense=sevenPhysicalStats(target).defense
-  const pierce=Math.min(25,(context.pierce ?? 0)+(has(source,'armorPierce') || rule(source)==='pierce' ? 10 : 0))
+  const research = researchFor(battle, source)
+  const troop = sevenTroop(source)
+  let bonus = 3 * (research?.attack ?? 0) + 5 * (research?.[`${troop}Attack`] ?? 0)
+  if (troop === 'shield' && context.counter) bonus += 10 * (research?.counter ?? 0)
+  if (troop === 'cavalry' && (source.seven?.moved ?? 0) >= 3) bonus += 6 * (research?.charge ?? 0)
+  if (troop === 'crossbow' && !source.seven?.moved) bonus += 6 * (research?.still ?? 0)
+  if (context.artId) {
+    bonus += 5 * (research?.[context.school ?? 'physical'] ?? 0)
+    if ((context.targets ?? 1) > 1) bonus += 5 * (research?.area ?? 0)
+    if (debuffed(target)) bonus += 5 * (research?.weakness ?? 0)
+  }
+  const pierce=(troop === 'spear' ? 3 * (research?.pierce ?? 0) : 0) + Math.min(25,(context.pierce ?? 0)+(has(source,'armorPierce') || rule(source)==='pierce' ? 10 : 0))
   let base=context.school==='strategy'
     ? Math.max(8,25+(battleAttributes(source)[1]-battleAttributes(target)[1])*.25)
     : basicPhysicalDamage(stats.attack,Math.floor(defense*(1-pierce/100)))
   if(context.counter) base=Math.max(1,Math.floor(base*.75))
   const advantage:Record<string,string>={cavalry:'shield',shield:'crossbow',crossbow:'spear',spear:'cavalry'}
   const counterBonus=context.counter ? sevenEffect(source,'counter') : 0
-  return Math.max(1,Math.floor(base*30*(context.power ?? 100)/100*(advantage[sevenTroop(source)]===sevenTroop(target) ? 1.2 : 1)
-    *(1+(outgoing(battle,source,target,context)+counterBonus)/100)*mitigation(battle,target,source,context)))
+  return Math.max(1,Math.floor(base*12*(1+moraleBand(source.morale).dealt/100)*(context.power ?? 100)/100*(advantage[sevenTroop(source)]===sevenTroop(target) ? 1.2 : 1)
+    *(1+(outgoing(battle,source,target,context)+counterBonus)/100)*(1+Math.min(100,bonus)/100)*mitigation(battle,target,source,context)))
 }
 export function sevenMorale(battle: Battle, target: Unit, amount: number) {
   if(amount>0 && adjacent(battle,target).some(u=>rule(u)==='moraleAura')) amount=Math.ceil(amount*1.2)
-  if(amount<0 && adjacent(battle,target).some(u=>rule(u)==='moraleGuard')) amount=Math.ceil(amount*.7)
-  target.morale=Math.max(0,Math.min(100,(target.morale ?? 40)+amount))
+  if (amount < 0) {
+    if (has(target,'order')) amount *= .5
+    if (adjacent(battle,target).some(u=>rule(u)==='moraleGuard')) amount *= .7
+    amount = Math.ceil(amount)
+  }
+  target.morale=Math.max(0,Math.min(100,(target.morale ?? BASE_MORALE)+amount))
 }
 function effectBonus(battle: Battle, source: Unit, target: Unit, value: number, id: string) {
   let bonus=rule(source)==='varied' && source.seven?.lastArt && source.seven.lastArt!==id ? .1 : 0
@@ -180,7 +199,7 @@ function effectBonus(battle: Battle, source: Unit, target: Unit, value: number, 
   if(value<0) {
     if(rule(source)==='debuff') bonus+=.2
     if(rule(source)==='cruel' && target.currentHP<=target.hp/2) bonus+=.2
-    if(rule(source)==='lowMorale' && (target.morale ?? 40)<40) bonus+=.2
+    if(rule(source)==='lowMorale' && (target.morale ?? BASE_MORALE)<40) bonus+=.2
     if(rule(source)==='waterDebuff' && water(battle,target)) bonus+=.2
     if(adjacent(battle,source).some(u=>rule(u)==='debuffAura')) bonus+=.1
   }
@@ -209,7 +228,13 @@ export function healSeven(battle: Battle, source: Unit, target: Unit, percent: n
   let multiplier=1+(has(source,'medicine') ? .2 : 0)
   if(adjacent(battle,target).some(u=>rule(u)==='supply')) multiplier+=.15
   if(rule(source)==='rearSupport' && !adjacent(battle,source,false).length) multiplier+=.15
-  const amount=Math.max(0,Math.min(target.hp-target.currentHP,Math.floor(target.hp*.2)-target.seven.healed,Math.floor(target.hp*percent/100*multiplier)))
+  if (!shared) multiplier += .05 * (researchFor(battle, source)?.healing ?? 0)
+  return restoreTroops(battle,source,target,percent*multiplier,shared)
+}
+
+function restoreTroops(battle: Battle, source: Unit, target: Unit, percent: number, shared=false) {
+  if (!target.seven || target.currentHP <= 0) return 0
+  const amount=Math.max(0,Math.min(target.hp-target.currentHP,Math.floor(target.hp*.2)-target.seven.healed,Math.floor(target.hp*percent/100)))
   target.currentHP+=amount; target.seven.healed+=amount
   if(amount) log(battle,`${source.name} → ${target.name} · 병력 ${amount} 회복 (누적 ${target.seven.healed}/${Math.floor(target.hp*.2)})`)
   if(amount && !shared && rule(target)==='healShare') for(const friend of adjacent(battle,target)) healSeven(battle,target,friend,amount*.3/friend.hp*100,true)
@@ -233,9 +258,16 @@ export function sevenHit(battle: Battle, source: Unit | undefined, target: Unit,
   target.currentHP=Math.max(0,before-Math.max(0,damage))
   if(!target.currentHP && rule(target)==='immortal' && !target.seven.survived) { target.currentHP=1; target.seven.survived=true; log(battle,`${target.name} · 불굴의 호위 발동`) }
   const actual=before-target.currentHP
+  // Count each threshold once per battle, even after healing across it.
+  const crossed = target.currentHP <= target.hp / 4 ? 2 : target.currentHP <= target.hp / 2 ? 1 : 0
+  const prior = target.seven.moraleLosses ?? (before <= target.hp / 4 ? 2 : before <= target.hp / 2 ? 1 : 0)
+  if (target.currentHP > 0 && crossed > prior) {
+    target.seven.moraleLosses = crossed
+    for (let i = prior; i < crossed; i++) sevenMorale(battle, target, -10)
+  }
   target.seven.hurt=true; target.seven.daily.hurt=battle.round
   if(source && source.side!==target.side && !reactive) {
-    if(rule(target)==='charm' && target.seven.daily['charm:'+source.id]!==battle.round) { sevenMorale(battle,source,-8); target.seven.daily['charm:'+source.id]=battle.round }
+    if(rule(target)==='charm' && actual>0) addSevenEffect(battle,target,source,'attack',-10)
     const links=target.seven.effects.filter(e=>e.kind==='link')
     for(const link of links) for(const other of battle.units.filter(u=>u!==target && u.side===target.side && u.currentHP>0 && u.seven?.effects.some(e=>e.kind==='link' && e.source===link.source))) sevenHit(battle,source,other,Math.floor(actual*link.value/100),true)
     const revenge=adjacent(battle,target).find(u=>rule(u)==='revenge' && u.seven?.daily.revenge!==battle.round && distance(battle,u,source)<=1)
@@ -243,11 +275,15 @@ export function sevenHit(battle: Battle, source: Unit | undefined, target: Unit,
   }
   if(before>0 && !target.currentHP) {
     for(const friend of alive(battle,target.side)) {
-      if(rule(friend)==='deathMorale') sevenMorale(battle,friend,10)
+      sevenMorale(battle,friend,-5)
+      if(rule(friend)==='deathHeal') restoreTroops(battle,friend,friend,5)
       if(rule(friend)==='deathGuard' && distance(battle,friend,target)<=1) addSevenEffect(battle,friend,friend,'defense',15)
     }
     if(source && source.currentHP>0 && source.side!==target.side) {
-      if(has(source,'elated') || rule(source)==='killMorale') sevenMorale(battle,source,10)
+      const elated = has(source,'elated')
+      sevenMorale(battle,source,elated ? 15 : 10)
+      const heal = (elated ? 3 : 0) + (rule(source)==='killHeal' ? 5 : 0)
+      if (heal) restoreTroops(battle,source,source,heal)
       source.seven!.daily.kill=battle.round
       if(rule(source)==='terror') for(const enemy of adjacent(battle,source,false)) sevenMorale(battle,enemy,-10)
       for(const commander of [source,...adjacent(battle,source)].filter(u=>rule(u)==='leader' && u.seven?.daily.leader!==battle.round)) {
@@ -270,8 +306,7 @@ export function beginSevenTurn(battle: Battle, unit: Unit) {
   if(!state || state.begunRound===battle.round) return
   state.begunRound=battle.round; state.turn++; state.moved=0
   for(const id of Object.keys(state.cooldowns)) state.cooldowns[id]=Math.max(0,state.cooldowns[id]-1)
-  if(has(unit,'order')) sevenMorale(battle,unit,5)
-  if(rule(unit)==='opening' && state.turn===1) for(const friend of adjacent(battle,unit)) sevenMorale(battle,friend,10)
+  if(rule(unit)==='opening' && state.turn===1) for(const friend of adjacent(battle,unit)) addSevenEffect(battle,unit,friend,'defense',15)
   const rear=adjacent(battle,unit).find(u=>rule(u)==='rear' && u.seven?.daily.rear!==battle.round)
   if(rear && sevenEffect(unit,'pin')) { cleanseSeven(unit); rear.seven!.daily.rear=battle.round }
 }
@@ -279,6 +314,7 @@ export function finishSevenTurn(battle: Battle, unit: Unit, waited=false) {
   const state=unit.seven
   if(!state) return
   if(waited) {
+    sevenMorale(battle,unit,5)
     if(has(unit,'prepare')) addSevenEffect(battle,unit,unit,'guard',10)
     if(rule(unit)==='patience') state.charged=true
     if(rule(unit)==='waitAura') for(const friend of adjacent(battle,unit)) addSevenEffect(battle,unit,friend,'guard',10)
@@ -459,7 +495,7 @@ export function sevenAIPlan(battle: Battle, unit: Unit) {
     let score=0
     for(const target of targets) {
       if(art.power) score+=Math.min(target.currentHP,sevenDamage(battle,unit,target,{power:art.power,school:art.school,artId:id,targets:targets.length})*(art.hits ?? 1))
-      if(art.heal) score+=Math.max(0,Math.min(target.hp-target.currentHP,target.hp*.2-(target.seven?.healed ?? 0),target.hp*art.heal/100))*1.3
+      if(art.heal) score+=Math.max(0,Math.min(target.hp-target.currentHP,target.hp*.2-(target.seven?.healed ?? 0),target.hp*art.heal/100*(1 + .05 * (researchFor(battle, unit)?.healing ?? 0))))*1.3
       if(art.cleanse && debuffed(target)) score+=500
       if(art.effects) for(const [kind,value] of Object.entries(art.effects)) {
         const existing=sevenEffect(target,kind as SevenEffectKind)

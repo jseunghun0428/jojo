@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
-import { assignedTroops, drawSpoils, expeditionCampaign, troopBudget, troopCapacity } from '../src/expedition.ts'
+import { assignedTroops, expeditionCampaign, troopBudget, troopCapacity } from '../src/expedition.ts'
 
 const reduce = (state, action) => campaignReducer(state, action, expeditionCampaign)
 const assign = (state, id, count) => reduce(state, { type: 'assignTroops', id, count })
@@ -22,12 +22,11 @@ test('new expeditions start at 1000 per initial officer with a fixed troop pool 
   assert.ok(deployed.battle.units.filter(unit => unit.side === 'ally').every(unit => unit.currentHP === 1000))
 })
 
-test('capacity rewards raise every officer limit by 100 without changing actual or reserve troops', () => {
-  let state = { ...lobby(), phase: 'camp', spoilChoices: ['capacity'] }
-  assert.ok(drawSpoils([.5, 0, 0]).includes('capacity'))
+test('capacity studies raise every officer limit by 100 without changing actual or reserve troops', () => {
+  let state = { ...lobby(), phase: 'camp', gold: 105 }
   const before = troopBudget(state)
   const originalAssignments = { ...state.troopAssignments }
-  state = reduce(state, { type: 'claimSpoil', id: 'capacity' })
+  state = reduce(state, { type: 'research', id: 'capacity' })
   assert.equal(troopCapacity(state), 1100)
   assert.deepEqual(troopBudget(state), before)
   assert.deepEqual(state.troopAssignments, originalAssignments)
@@ -38,7 +37,8 @@ test('capacity rewards raise every officer limit by 100 without changing actual 
   assert.equal(assignedTroops(state, captain), 1100)
   assert.equal(troopBudget(state).reserve, 0)
   const after = troopBudget(state)
-  state = reduce({ ...state, spoilChoices: ['capacity'] }, { type: 'claimSpoil', id: 'capacity' })
+  state = reduce(state, { type: 'research', id: 'capacity' })
+  assert.equal(state.gold, 0)
   assert.equal(troopCapacity(state), 1200)
   assert.deepEqual(troopBudget(state), after)
   const id = 'guard-1'
@@ -53,9 +53,9 @@ test('capacity rewards raise every officer limit by 100 without changing actual 
   assert.equal(invalid, state)
 })
 
-test('recruitment reward adds 1000 actual reserve troops without raising per-officer capacity', () => {
-  const state = { ...lobby(), phase: 'camp', spoilChoices: ['levy'] }
-  const next = reduce(state, { type: 'claimSpoil', id: 'levy' })
+test('paid recruitment adds 1000 actual reserve troops without raising per-officer capacity', () => {
+  const state = { ...lobby(), phase: 'camp', gold: 50 }
+  const next = reduce(state, { type: 'recruitTroops', count: 1000 })
   assert.deepEqual(troopBudget(next), { total: 5000, assigned: 4000, reserve: 1000 })
   assert.equal(troopCapacity(next), 1000)
   assert.equal(assign(next, state.captain, 1100), next)
@@ -95,8 +95,9 @@ test('first deployment, retry and next stage deploy the assigned full strengths'
   assert.deepEqual(retried.battle.units, units)
   state = reduce({ ...state, battle: { ...state.battle, result: 'win' } }, { type: 'collect', rolls: Array(13).fill(0) })
   assert.deepEqual(state.offers.treasures, [])
-  assert.equal(state.spoilChoices.includes('provisions'), false)
-  state = reduce(state, { type: 'claimSpoil', id: 'levy' })
+  assert.equal(state.spoilChoices, undefined)
+  assert.equal(state.gold, 400)
+  state = reduce(state, { type: 'recruitTroops', count: 1000 })
   state = assign(state, second, 900)
   state = reduce(state, { type: 'deploy' })
   assert.equal(state.stage, 2)
@@ -157,14 +158,19 @@ test('old expedition saves migrate inventory, shop, pending rewards and injured 
   assert.equal(reduce(restored, { type: 'battle', action: { type: 'item', unit: unit.id, item: 'salve' } }), restored)
   saveCampaign({ ...old, phase: 'camp', battle: null, spoilChoices: ['drum', 'provisions', 'pay'] }, 'expedition')
   const camp = loadCampaign('expedition')
-  assert.equal(new Set(camp.spoilChoices).size, 3)
-  assert.equal(camp.spoilChoices.includes('provisions'), false)
+  assert.equal(camp.spoilChoices, undefined)
   for (const kind of ['items', 'treasures']) assert.equal(reduce(camp, { type: 'buy', kind, id: 'salve' }), camp)
   assert.equal(reduce(camp, { type: 'equip', officer: unit.id, treasure: 'attack-1' }), camp)
   const assigned = assign(camp, unit.id, 3500)
   saveCampaign(assigned, 'expedition')
   assert.deepEqual(loadCampaign('expedition'), JSON.parse(JSON.stringify(assigned)))
-  const grown = reduce({ ...assigned, spoilChoices: ['capacity'] }, { type: 'claimSpoil', id: 'capacity' })
+  saveCampaign({...assigned,gold:0,research:{morale:6,spirit:3}},'expedition')
+  const converted=loadCampaign('expedition')
+  assert.deepEqual(converted.research,{morale:5,spirit:3})
+  assert.equal(converted.gold,230)
+  saveCampaign(converted,'expedition')
+  assert.equal(loadCampaign('expedition').gold,230)
+  const grown = reduce({ ...assigned, gold: 105 }, { type: 'research', id: 'capacity' })
   const budget = troopBudget(grown)
   saveCampaign(grown, 'expedition')
   const loaded = loadCampaign('expedition')
@@ -185,8 +191,46 @@ test('expedition carries full hundreds forward and returns only leftover survivo
   assert.equal(assignedTroops(state, captain), 900)
   assert.equal(assignedTroops(state, second), 0)
   assert.equal(troopBudget(state).reserve, 1)
-  state = reduce(state, { type: 'claimSpoil', id: state.spoilChoices.find(id => id !== 'levy') })
   state = reduce(state, { type: 'deploy' })
   assert.equal(state.battle.units.find(unit => unit.id === captain).currentHP, 900)
   assert.equal(state.battle.units.some(unit => unit.id === second), false)
+})
+
+test('gold only, research limits, discounted reserves and casualty recovery', () => {
+  const rewards = expeditionCampaign.stages.map(s => s.reward)
+  assert.deepEqual([rewards[0], rewards[4], rewards[49]], [400, 550, 1450])
+  assert.equal(rewards.reduce((a,b) => a+b, 0), 41300)
+  const study = id => ({type:'research', id})
+  const recruit = count => ({type:'recruitTroops', count})
+  const start = lobby()
+  assert.equal(reduce(start,study('levy')), start)
+  let state = {...start, phase:'camp', gold:10000}
+  for (let i=0;i<6;i++) state=reduce(state,study('levy'))
+  assert.equal(reduce(state,study('levy')),state)
+  assert.equal(reduce(state,study('bogus')),state)
+  assert.equal(reduce(state,recruit(-100)),state)
+  assert.equal(reduce(state,recruit(150)),state)
+  const poor = {...state,gold:3}
+  assert.equal(reduce(poor,recruit(100)),poor)
+  assert.equal(reduce(poor,study('attack')),poor)
+  const funded=reduce(reduce(state,recruit(100)),recruit(1000))
+  assert.equal(funded.gold,state.gold-4-35)
+  assert.equal(troopBudget(funded).reserve,1100)
+  state=reduce(reduce(funded,study('medic')),study('morale'))
+  const deployed=reduce(state,{type:'deploy'})
+  assert.equal(reduce(deployed,study('attack')),deployed)
+  assert.equal(reduce(deployed,recruit(100)),deployed)
+  assert.equal(deployed.battle.research.medic,1)
+  const captain=deployed.battle.units.find(u=>u.id===state.captain)
+  assert.equal(captain.morale,53)
+  captain.currentHP=600
+  deployed.battle.result='win'
+  const collect={type:'collect',rolls:Array(10).fill(0)}
+  const won=reduce(deployed,collect)
+  assert.equal(won.gold,state.gold+rewards[1])
+  assert.equal(won.spoilChoices,undefined)
+  assert.equal(won.troopLosses,380)
+  assert.equal(troopBudget(won).reserve,1120)
+  assert.equal(reduce(won,collect),won)
+  assert.equal(createCampaign(true).research,undefined)
 })

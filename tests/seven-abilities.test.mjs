@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import { officers } from '../src/data.ts'
 import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
-import { battleAttributes, initiativeQueue, movementLimit, physicalStats, playBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
+import { battleAttributes, initiativeQueue, movementLimit, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
 import { defaultSevenLoadout, passiveRules, sevenArtDescription, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, validSevenLoadout } from '../src/seven-abilities.ts'
 import { addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, prepareSevenUnit, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
 
 const empty = () => ({ traits: [null,null], arts: [null,null] })
 function unit(name, side, x, y=3, hp=4000) {
   const result={id:side+'-'+name,name,side,x,y,hp,currentHP:hp,mp:0,currentMP:0,attack:0,defense:0,move:4,range:1,
-    role:'lightInfantry',captain:side==='ally',morale:40,moved:false,done:false,enemyKind:'officer'}
+    role:'lightInfantry',captain:side==='ally',morale:50,moved:false,done:false,enemyKind:'officer'}
   prepareSevenUnit(result,empty())
   return result
 }
@@ -196,6 +196,30 @@ test('charges cannot cross blocked routes, breakthrough keeps distinct positions
   assert.equal(trapped.sevenTraps.length,1,'previous state must retain its trap')
 })
 
+test('a lethal movement trap advances initiative and old saves recover without skipping the next turn',()=>{
+  const mover=unit('관우','ally',1), next=unit('조조','ally',4), caster=unit('정욱','enemy',6)
+  mover.captain=false
+  mover.currentHP=1
+  next.seven.loadout.arts=['defend',null]
+  const battle=arena(mover,next,caster)
+  battle.initiative={order:[mover.id,next.id,caster.id],index:0}
+  battle.sevenTraps=[{x:2,y:3,source:caster.id,side:'enemy'}]
+  const old=structuredClone(battle)
+  old.units[0].currentHP=0
+  old.sevenTraps=[]
+  resumeInitiativeBattle(old)
+  const moved=step(battle,{type:'move',unit:mover.id,to:{x:2,y:3}})
+  for(const state of [old,moved]){
+    assert.equal(state.units[0].currentHP,0)
+    assert.equal(state.pendingMove,undefined)
+    assert.equal(state.initiative.index,1)
+    assert.equal(state.units[1].seven.turn,1)
+    const cast=step(state,{type:'sevenArt',unit:next.id,art:'defend',target:{x:4,y:3}})
+    assert.equal(cast.initiative.index,2)
+    assert.ok(cast.units[1].seven.cooldowns.defend)
+  }
+})
+
 test('saves preserve cooldowns, effects, healing budget and slots; legacy battles migrate in place',t=>{
   const storage=new Map(), previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
   t.after(()=>{if(previous) Object.defineProperty(globalThis,'localStorage',previous); else delete globalThis.localStorage})
@@ -213,4 +237,140 @@ test('saves preserve cooldowns, effects, healing budget and slots; legacy battle
   assert.deepEqual(migrated.battle.units.map(u=>u.currentHP),hp)
   assert.deepEqual(migrated.battle.units.map(u=>[u.x,u.y]),positions)
   assert.ok(migrated.battle.units.every(u=>u.seven && u.mp===0))
+})
+
+test('art research stacks by school, affected units and weakness regardless of slot',()=>{
+  const source=unit('주유','ally',2), target=unit('정원지','enemy',3)
+  const battle=arena(source,target)
+  const hit=(artId,targets=1)=>sevenDamage(battle,source,target,{artId,targets,school:'strategy'})
+  const id=signatureId(source.name)
+  const base=hit(id), normal=sevenDamage(battle,source,target)
+  battle.research={strategy:5,area:5,weakness:5}
+  assert.equal(sevenDamage(battle,source,target),normal)
+  assert.equal(hit(id),hit('fire'))
+  assert.ok(Math.abs(hit(id)/base-1.25)<.01)
+  assert.ok(Math.abs(hit(id,2)/base-1.5)<.01)
+  target.seven.effects.push({kind:'move',value:-1,until:1,source:source.id})
+  assert.ok(Math.abs(hit(id,2)/base-1.75)<.01)
+  const physical=()=>sevenDamage(battle,source,target,{artId:'strike',school:'physical'})
+  battle.research={}
+  const before=physical()
+  battle.research={physical:5}
+  assert.ok(physical()>before)
+})
+
+test('research applies to allies, healing keeps its cap and art defense reduces only incoming art damage',()=>{
+  const ally=unit('조인','ally',2), enemy=unit('정원지','enemy',3)
+  const b=arena(ally,enemy)
+  const attack=()=>sevenDamage(b,ally,enemy)
+  const incoming=()=>sevenDamage(b,enemy,ally)
+  const base=attack(), damage=incoming()
+  b.research={spearAttack:10,shieldAttack:10,shieldDefense:10,defense:10,attack:10}
+  assert.ok(Math.abs(attack()/base-1.8)<.01)
+  assert.ok(Math.abs(incoming()/damage-.5)<.01)
+  b.research={}
+  const art=()=>sevenDamage(b,enemy,ally,{artId:'strike',school:'physical'})
+  const before=art()
+  b.research={spirit:5,healing:5}
+  assert.ok(Math.abs(art()/before-.85)<.01)
+  assert.equal(incoming(),damage)
+  ally.currentHP=1000
+  assert.equal(healSeven(b,ally,ally,10),500)
+  assert.equal(healSeven(b,ally,ally,10),300)
+  ally.seven.loadout.arts=['defend',null]
+  assert.ok(useSevenArt(b,ally,'defend',ally))
+  assert.equal(ally.morale,50)
+  assert.equal(useSevenArt(b,ally,'defend',ally),false)
+  assert.equal(ally.morale,50)
+})
+
+test('enemy studies use the same damage rules without buffing the player',()=>{
+  const ally=unit('조인','ally',2), enemy=unit('정원지','enemy',3)
+  const b=arena(ally,enemy)
+  const strike=(attacker,defender)=>sevenDamage(b,attacker,defender,{artId:'strike',school:'physical'})
+  const incoming=strike(enemy,ally), outgoing=strike(ally,enemy)
+  b.enemyResearch={attack:4,physical:4,defense:4}
+  assert.ok(Math.abs(strike(enemy,ally)/incoming-1.32)<.01)
+  assert.ok(Math.abs(strike(ally,enemy)/outgoing-.92)<.01)
+  b.research={attack:1}
+  assert.ok(Math.abs(strike(ally,enemy)/outgoing-.92*1.03)<.01)
+  assert.ok(Math.abs(strike(enemy,ally)/incoming-1.32)<.01)
+})
+
+test('high morale never triggers a second attacker and cooperate boosts only the user’s normal hit',()=>{
+  const source=unit('관우','ally',2), target=unit('정원지','enemy',3), friend=unit('하후연','ally',3,2)
+  source.morale=60
+  const b=arena(source,target,friend)
+  const hit=()=>sevenDamage(b,source,target,{normal:true})
+  const base=hit(), art=sevenDamage(b,source,target,{artId:'strike'})
+  source.seven.loadout.traits=['cooperate',null]
+  const boosted=hit()
+  assert.ok(Math.abs(boosted/base-1.15)<.01)
+  assert.equal(sevenDamage(b,source,target,{artId:'strike'}),art)
+  const after=step(b,{type:'attack',unit:source.id,target:target.id})
+  assert.equal(after.units[0].morale,60)
+  assert.equal(after.units[1].currentHP,target.hp-boosted)
+  assert.ok(after.events.some(e=>e.impact?.kind==='counter'))
+  friend.x=1
+  assert.equal(hit(),base)
+})
+
+test('morale tiers change direct damage on both sides at exact boundaries',()=>{
+  const a=unit('관우','ally',2), b=unit('관우','enemy',3), fight=arena(a,b)
+  const hit=()=>sevenDamage(fight,a,b,{school:'strategy',artId:'fire'})
+  for(const [value,dealt,taken] of [[0,270,315],[20,270,315],[21,285,300],[40,285,300],[41,300,300],[60,300,300],[61,315,300],[80,315,300],[81,330,285],[100,330,285]]){
+    a.morale=value; b.morale=50
+    assert.equal(hit(),dealt)
+    a.morale=50; b.morale=value
+    assert.equal(hit(),taken)
+  }
+})
+
+test('threshold morale losses happen once each, including a single hit crossing both',()=>{
+  const a=unit('조인','ally',2), b=unit('정원지','enemy',3), fight=arena(a,b)
+  sevenHit(fight,b,a,2000)
+  assert.equal(a.morale,40)
+  healSeven(fight,a,a,10)
+  sevenHit(fight,b,a,400)
+  assert.equal(a.morale,40)
+  sevenHit(fight,b,a,1000)
+  assert.equal(a.morale,30)
+  sevenHit(fight,a,b,3000)
+  assert.equal(b.morale,30)
+  healSeven(fight,b,b,10)
+  sevenHit(fight,a,b,400)
+  assert.equal(b.morale,30)
+})
+
+test('kill, casualty, discipline, waiting and passive recovery apply without free daily morale',()=>{
+  const a=unit('배원소','ally',2), b=unit('정원지','enemy',3), c=unit('유벽','enemy',5)
+  const fight=arena(a,b,c)
+  a.seven.loadout.traits=['elated','order']
+  a.currentHP=c.currentHP=3000
+  beginSevenTurn(fight,a)
+  assert.equal(a.morale,50)
+  sevenHit(fight,a,b,4000)
+  assert.deepEqual([a.morale,a.currentHP,c.morale,c.currentHP],[65,3320,45,3200])
+  sevenHit(fight,c,a,1320)
+  assert.equal(a.morale,60)
+  finishSevenTurn(fight,a,true)
+  assert.equal(a.morale,65)
+  const alone=unit('관우','ally',1), foe=unit('관우','enemy',6)
+  const start=startInitiativeBattle(arena(alone,foe))
+  const waited=step(start,{type:'wait',unit:alone.id})
+  const next=step(waited,{type:'initiative-ai',unit:foe.id,day:1})
+  assert.equal(next.round,2)
+  assert.equal(next.units[0].morale,55)
+})
+
+test('opening guard, charm, and persuasion affect the intended units',()=>{
+  const leader=unit('장막','ally',1), ally=unit('초선','ally',2), foe=unit('부손','enemy',3)
+  const fight=arena(leader,ally,foe)
+  beginSevenTurn(fight,leader)
+  assert.equal(sevenEffect(ally,'defense'),15)
+  sevenHit(fight,foe,ally,2000)
+  assert.equal(sevenEffect(foe,'attack'),-10)
+  assert.ok(useSevenArt(fight,foe,signatureId(foe.name),ally))
+  assert.equal(ally.morale,20)
+  assert.equal(ally.seven.effects.find(e=>e.source===foe.id && e.kind==='defense').value,-12)
 })

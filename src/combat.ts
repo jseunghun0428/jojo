@@ -1,3 +1,4 @@
+import type { Research } from './research.ts'
 import { deploymentArts, navalLessons, resolveDeployment, ships, siegeEquipment, structureStats } from './deployments.ts'
 import type { Loadout } from './deployments.ts'
 import { expeditionTroopFor, roles, troopClassFor } from './unit-classes.ts'
@@ -12,7 +13,7 @@ import { TACTIC_ENERGY_COST, warArtEnergyCost, warArts } from './war-arts.ts'
 import type { BattleElement, WarArtId } from './war-arts.ts'
 import { gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
 import type { Grid } from './grid.ts'
-import { beginSevenTurn, finishSevenTurn, sevenAfterAttack, sevenAI, sevenDamage, sevenEffect, sevenHit, sevenMorale, sevenMovement, sevenPhysicalStats, sevenTravelCost, useSevenArt, walkSeven } from './seven-combat.ts'
+import { beginSevenTurn, finishSevenTurn, sevenAfterAttack, sevenAI, sevenDamage, sevenEffect, sevenHit, sevenMovement, sevenPhysicalStats, sevenTravelCost, useSevenArt, walkSeven } from './seven-combat.ts'
 import { sevenClasses, sevenOfficers } from './seven-abilities.ts'
 import type { SevenState } from './seven-abilities.ts'
 
@@ -56,6 +57,8 @@ export type Unit = Point & Stats & {
   behavior?: number
 }
 export type Battle = {
+  research?: Research
+  enemyResearch?: Research
   sevenTraps?: (Point & { source: string; side: Unit['side'] })[]
   map: readonly string[]; units: Unit[]; round: number; result: 'win' | 'loss' | null; log: string[]
   stageName?: string
@@ -479,32 +482,17 @@ function applyImpact(battle: Battle, source: Unit, target: Unit, kind: BattleImp
   recordImpacts(battle, source, target, [resolveImpact(battle, source, target, kind, roll, art)])
 }
 
-export function linkedAlly(battle: Battle, attacker: Unit, target: Unit) {
-  if (attacker.morale === undefined || attacker.morale < 60) return
-  return battle.units.find(unit => unit.id !== attacker.id && unit.side === attacker.side && unit.currentHP > 0
-    && unit.confusedUntil === undefined && gridDistance(unit, attacker, battle.grid) === 1
-    && withinRange(unit, target, false, battle.grid))
-}
-
 function strike(battle: Battle, attacker: Unit, target: Unit, fire: boolean, roll: () => number) {
   attacker.done = true
   if (fire) {
     attacker.currentMP -= TACTIC_ENERGY_COST
     applyImpact(battle, attacker, target, 'fire', roll, { name: '화계', element: 'fire' })
   } else {
-    const partner = linkedAlly(battle, attacker, target)
     applyImpact(battle, attacker, target, 'attack', roll)
-    if (partner && target.currentHP > 0) {
-      const direct = Math.max(1, Math.floor((partner.seven ? sevenDamage(battle, partner, target, { normal: true, linked: true }) : forecastAttack(battle, partner, target).damage) * 0.65))
-      applyImpact(battle, partner, target, 'attack', roll, { name: '연계 공격', direct })
-      if (attacker.seven) sevenMorale(battle, attacker, -20)
-      else attacker.morale! -= 20
-    }
     if (attacker.seven) sevenAfterAttack(battle, attacker, target)
     if (canCounter(target, attacker, battle.grid)) applyImpact(battle, target, attacker, 'counter', roll)
   }
-  if (attacker.seven) sevenMorale(battle, attacker, 12)
-  else if (attacker.morale !== undefined) attacker.morale = Math.min(100, attacker.morale + 12)
+  if (!attacker.seven && attacker.morale !== undefined) attacker.morale = Math.min(100, attacker.morale + 12)
   updateResult(battle)
 }
 
@@ -927,8 +915,7 @@ function nextDay(battle: Battle) {
     unit.moved = false
     unit.done = false
     if (unit.seven) unit.seven.moved = 0
-    if (unit.seven) sevenMorale(battle, unit, 8)
-    else if (unit.morale !== undefined) unit.morale = Math.min(100, unit.morale + 8)
+    if (!unit.seven && unit.morale !== undefined) unit.morale = Math.min(100, unit.morale + 8)
   }
   if (battle.reinforcements?.length) {
     const available = battle.reinforcements.filter((unit) => validCell(unit, battle.map) && !unitAt(battle, unit))
@@ -986,7 +973,18 @@ export function startInitiativeBattle(battle: Battle) {
 }
 
 export function resumeInitiativeBattle(battle: Battle) {
-  if (battle.result || battle.initiative) return
+  if (battle.result) return
+  if (battle.initiative) {
+    // Older saves can still point at a unit killed by a trap during movement.
+    const { order, index } = battle.initiative
+    const active = battle.units.find(unit => unit.id === order[index])
+    if (active && active.currentHP <= 0) {
+      delete battle.pendingMove
+      updateResult(battle)
+      beginInitiativeTurn(battle)
+    }
+    return
+  }
   const order = initiativeOrder(battle)
   const pending = battle.pendingMove?.unit
   if (pending && order.includes(pending)) {
@@ -1037,8 +1035,9 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
   if (action.type === 'initiative-ai') {
     if (!initiative || player || pending || action.day !== battle.round) return unchanged
     automatedTurn(battle, [unit], roll)
+    const waited = !unit.done && unit.currentHP > 0
     unit.done = true
-    finishInitiativeTurn(battle, unit)
+    finishInitiativeTurn(battle, unit, waited)
     return { battle, inventory }
   }
   if (!player) return unchanged
@@ -1050,7 +1049,10 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
       battle.pendingMove = { unit: unit.id, origin: { x: unit.x, y: unit.y }, facing: unit.facing }
       followPath(battle, unit, path)
       unit.moved = true
-      if (unit.seven) updateResult(battle)
+      if (unit.seven) {
+        if (unit.currentHP <= 0) unit.done = true
+        updateResult(battle)
+      }
       break
     }
     case 'cancel-move':

@@ -1,16 +1,25 @@
+import { studies } from '../src/research.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { campaignReducer, createCampaign, loadCampaign } from '../src/campaign.ts'
 import { isSoldier } from '../src/combat.ts'
 import { stageDeployment, terrains } from '../src/data.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
-import { sevenRoleFor } from '../src/seven-abilities.ts'
+import { sevenOfficers, sevenRoleFor } from '../src/seven-abilities.ts'
 
 const reduce = (state, action) => campaignReducer(state, action, expeditionCampaign)
 const draft = reduce(createCampaign(true), { type: 'recommended' })
 function enter(number) {
   return reduce(number === 1 ? draft : { ...draft, phase: 'camp', stage: number - 1 }, { type: 'deploy' })
 }
+
+test('enemy officers start at 1000 each and the total grows by 600 per stage including bosses', () => {
+  for (const stage of expeditionCampaign.stages) {
+    const enemies = enter(stage.number).battle.units.filter(unit => unit.side === 'enemy')
+    if (stage.number === 1) assert.ok(enemies.every(unit => unit.hp === 1000 && unit.currentHP === 1000))
+    assert.equal(enemies.reduce((sum, unit) => sum + unit.hp, 0), 3000 + (stage.number - 1) * 600)
+  }
+})
 
 test('all 50 deployments contain only unique named officers on open cells and include the objective', () => {
   assert.equal(expeditionCampaign.stages.length, 50)
@@ -58,4 +67,23 @@ test('loading an old battle converts living and defeated enemies without restart
   assert.equal(restored.round, 3)
   assert.deepEqual(restored.objectives, ['학소'])
   assert.deepEqual(restored.log, ['왕쌍 격파'])
+})
+
+test('all expeditions replace flat enemy bonuses with bounded research based on the leader', () => {
+  for (const stage of expeditionCampaign.stages) {
+    const { battle } = enter(stage.number)
+    const enemies = battle.units.filter(unit => unit.side === 'enemy')
+    assert.ok(enemies.every(unit => unit.fieldAttack === 0 && unit.fieldDefense === 0))
+    const research = battle.enemyResearch
+    assert.deepEqual(battle.research, {})
+    if (stage.number < 5) assert.deepEqual(research, {})
+    else {
+      const specialty = { shield:'counter', spear:'pierce', cavalry:'charge', crossbow:'still' }
+      assert.equal(research[specialty[sevenOfficers[enemies[0].name].troop]], stage.tier + 1)
+      assert.equal(research.attack ?? 0, stage.tier)
+      assert.equal(research.defense ?? 0, stage.tier)
+      for (const [id, level] of Object.entries(research)) assert.ok(level > 0 && level <= studies[id].max)
+    }
+  }
+  assert.deepEqual(enter(50).battle.enemyResearch, {attack:4, defense:4, still:5, strategy:4})
 })

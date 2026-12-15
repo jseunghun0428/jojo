@@ -8,8 +8,9 @@ import { roles, troopClasses } from './unit-classes.ts'
 import type { TroopClass } from './unit-classes.ts'
 import { webCampaign } from './jo-game.ts'
 import type { CampaignData } from './jo-game.ts'
-import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, drawSpoils, expeditionCampaign, prepareExpedition, spoils, troopBudget, troopCapacity } from './expedition.ts'
-import type { Spoil, SpoilCounts } from './expedition.ts'
+import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, TROOP_LIMIT, expeditionCampaign, prepareExpedition, troopBudget, troopCapacity } from './expedition.ts'
+import { studies, studyCost, recruitCounts, recruitCost, type Study, type Research } from './research.ts'
+import type { SpoilCounts } from './expedition.ts'
 import { makeSevenState, sevenOfficers, validSevenLoadout } from './seven-abilities.ts'
 import type { SevenLoadout } from './seven-abilities.ts'
 import { beginSevenTurn, prepareSevenUnit } from './seven-combat.ts'
@@ -60,7 +61,8 @@ export type Campaign = {
   troopAssignments?: Record<string, number>
   troopLosses?: number
   spoils?: SpoilCounts
-  spoilChoices?: Spoil[]
+  research?: Research
+  recruited?: number
   progression?: CampaignGrowth
   scoredStages?: number[]
   clearResult?: ReturnType<typeof clearScore> & { fromLevel: number; toLevel: number; xp: number }
@@ -84,7 +86,8 @@ export type Campaign = {
 export type Action =
   | { type: 'abilityLoadout'; id: string; loadout: SevenLoadout }
   | { type: 'assignTroops'; id: string; count: number }
-  | { type: 'claimSpoil'; id: Spoil }
+  | { type: 'research'; id: Study }
+  | { type: 'recruitTroops'; count: number }
   | { type: 'draft'; id: string }
   | { type: 'recommended' }
   | { type: 'confirmDraft' }
@@ -230,7 +233,6 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
       return addToLineup(state, action.id, data)
     }
     case 'deploy':
-      if (state.spoilChoices?.length) return state
       if (state.phase === 'draft') return deploy(state, 1, data)
       if (state.phase !== 'camp') return state
       return state.stage === STAGE_COUNT ? { ...state, phase: 'complete' } : deploy(state, state.stage + 1, data)
@@ -256,14 +258,14 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
           assignments[unit.id] = Math.floor(survivors / TROOP_STEP) * TROOP_STEP
         }
         settled.troopAssignments = assignments
-        settled.troopLosses = losses
+        const lost = losses - (state.troopLosses ?? 0)
+        settled.troopLosses = losses - Math.floor(lost * (state.research?.medic ?? 0) / 20)
       }
       if (data.expedition && state.stage === STAGE_COUNT) {
         return { ...settled, phase: 'complete', battle: null, gold: state.gold + data.stages[state.stage - 1].reward }
       }
       return {
         ...settled, phase: 'camp', battle: null, gold: state.gold + data.stages[state.stage - 1].reward,
-        ...(data.expedition && { spoilChoices: drawSpoils(action.rolls.length >= 13 ? action.rolls.slice(10) : action.rolls) }),
         offers: {
           officers: sample(officers.filter(({ id }) => !state.roster.includes(id) && (data.source === 'web' || data.officers[id]))
             .map(({ id }) => id), action.rolls.slice(0, 5)),
@@ -271,10 +273,19 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
         },
       }
     }
-    case 'claimSpoil': {
-      if (!data.expedition || state.phase !== 'camp' || !state.spoilChoices?.includes(action.id)) return state
-      const spoils = { ...state.spoils, [action.id]: (state.spoils?.[action.id] ?? 0) + 1 }
-      return { ...state, spoils, spoilChoices: undefined, gold: state.gold + (action.id === 'pay' ? 150 : 0) }
+    case 'research': {
+      const id = action.id
+      if (!data.expedition || state.phase !== 'camp' || !Object.hasOwn(studies, id)) return state
+      const level = state.research?.[id] ?? 0
+      const cost = studyCost(id, level)
+      if (level >= studies[id].max || state.gold < cost || (id === 'capacity' && troopCapacity(state) >= 10000)) return state
+      return { ...state, gold: state.gold - cost, research: { ...state.research, [id]: level + 1 } }
+    }
+    case 'recruitTroops': {
+      if (!data.expedition || state.phase !== 'camp' || !recruitCounts.includes(action.count)) return state
+      const cost = recruitCost(action.count, state.research?.levy)
+      if (state.gold < cost || troopBudget(state).total + action.count > TROOP_LIMIT) return state
+      return { ...state, gold: state.gold - cost, recruited: (state.recruited ?? 0) + action.count }
     }
     case 'retry':
       return state.phase === 'battle' && state.battle?.result === 'loss' ? deploy(state, state.stage, data) : state
@@ -386,6 +397,12 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
           && save.inventory && save.equipment && save.offers
           && (save.phase !== 'battle' || save.battle?.units)) {
         if (source === 'expedition') {
+          Reflect.deleteProperty(save, 'spoilChoices')
+          if (save.research?.morale === 6) {
+            save.research.morale = studies.morale.max
+            save.gold += studyCost('morale', 5)
+            if (save.battle?.research) save.battle.research.morale = studies.morale.max
+          }
           // Preserve existing troops on migration; only new expeditions start at 1,000 per officer.
           const legacy = save.troopRulesVersion !== 2
           const legacyDefault = save.phase === 'draft' && !save.draftConfirmed ? DEFAULT_ASSIGNMENT : 4000
@@ -428,10 +445,6 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
             save.equipment = {}
             save.offers.treasures = []
             if (save.spoils) Reflect.deleteProperty(save.spoils, 'provisions')
-            if (save.spoilChoices?.length) {
-              const valid = save.spoilChoices.filter(id => Object.hasOwn(spoils, id))
-              save.spoilChoices = [...new Set([...valid, ...Object.keys(spoils) as Spoil[]])].slice(0, 3)
-            }
             for (const unit of save.battle?.units ?? []) {
               if (unit.side !== 'ally' || unit.guest) continue
               const max = assignedTroops(save, unit.id)

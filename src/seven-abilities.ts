@@ -1,5 +1,17 @@
 import type { Role } from './unit-classes.ts'
 
+export const BASE_MORALE = 50
+export const moraleBands = [
+  { min: 81, name: '사기충천', dealt: 10, taken: -5 },
+  { min: 61, name: '고양', dealt: 5, taken: 0 },
+  { min: 41, name: '평정', dealt: 0, taken: 0 },
+  { min: 21, name: '저하', dealt: -5, taken: 0 },
+  { min: 0, name: '붕괴', dealt: -10, taken: 5 },
+]
+export function moraleBand(value = BASE_MORALE) {
+  return moraleBands.find(band => value >= band.min)!
+}
+
 export const sevenClasses = {
   shield: { name: '방패병', role: 'shieldInfantry', attack: 13, defense: 12, move: 3, range: 1, initiative: 0 },
   spear: { name: '창병', role: 'pikeman', attack: 16, defense: 7, move: 4, range: 1, initiative: 10 },
@@ -13,14 +25,15 @@ export type SevenEffect = { kind: SevenEffectKind; value: number; until: number;
 export type SevenState = {
   loadout: SevenLoadout; cooldowns: Record<string, number>; effects: SevenEffect[]; turn: number; begunRound: number
   healed: number; survived: boolean; moved: number; lastArt?: string; lastSchool?: string; lastTarget?: string
+  moraleLosses?: number
   charged?: boolean; hurt?: boolean; daily: Record<string, number>; pinImmuneUntil: number
 }
 type Passive = { description: string; attack?: number; guard?: number; condition?: string; aura?: number; flag?: string }
 export const passiveRules: Record<string, Passive> = {
-  leader: { description: '자신이나 인접 아군이 적을 격파하면 주변 아군 전의 +8. 하루 1회.', flag: 'leader' },
+  leader: { description: '자신이나 인접 아군이 적을 격파하면 주변 아군 사기 +8. 하루 1회.', flag: 'leader' },
   benevolent: { description: '병력 절반 이하인 인접 아군이 받는 피해 10% 감소.', flag: 'benevolent' },
-  terror: { description: '적 격파 시 주변 적의 전의 -10.', flag: 'terror' },
-  morale: { description: '전의가 자신보다 낮은 적에게 피해 +15%.', attack: 15, condition: 'morale' },
+  terror: { description: '적 격파 시 주변 적의 사기 -10.', flag: 'terror' },
+  morale: { description: '사기가 자신보다 낮은 적에게 피해 +15%.', attack: 15, condition: 'morale' },
   support: { description: '자신이 부여하는 공격·방어 강화 효과 +20%.', flag: 'support' },
   supply: { description: '인접 아군이 받는 회복량 +15%. 동일 효과 중첩 불가.', flag: 'supply' },
   stillGuard: { description: '이동하지 않은 상태에서 받는 피해 15% 감소.', guard: 15, condition: 'still' },
@@ -66,14 +79,14 @@ export const passiveRules: Record<string, Passive> = {
   pierce: { description: '대상의 방어력 10% 무시.', flag: 'pierce' },
   cruel: { description: '병력 절반 이하인 적에게 부여하는 약화 효과 +20%.', flag: 'cruel' },
   mark: { description: '공격한 적에게 표식. 다른 아군의 다음 공격 피해 +15%.', flag: 'mark' },
-  charm: { description: '직접 공격한 적의 전의 -8. 같은 적에게 하루 1회.', flag: 'charm' },
+  charm: { description: '자신을 직접 공격한 적의 공격력 -10%, 1턴.', flag: 'charm' },
   healShare: { description: '직접 회복받은 양의 30%를 인접 아군에게 공유. 재공유 불가.', flag: 'healShare' },
   first: { description: '전투 첫 직접 공격 피해 +15%.', attack: 15, condition: 'first' },
   healthy: { description: '병력 절반 이상이면 받는 피해 10% 감소.', guard: 10, condition: 'healthy' },
   highShot: { description: '산지에서 사격 피해 +15%.', attack: 15, condition: 'mountain' },
-  moraleAura: { description: '인접 아군의 전의 획득량 +20%. 동일 효과 중첩 불가.', flag: 'moraleAura' },
+  moraleAura: { description: '인접 아군의 사기 획득량 +20%. 동일 효과 중첩 불가.', flag: 'moraleAura' },
   moreTroops: { description: '자신보다 병력이 적은 적에게 피해 +15%.', attack: 15, condition: 'moreTroops' },
-  killMorale: { description: '적 격파 시 전의 +10.', flag: 'killMorale' },
+  killHeal: { description: '적 격파 시 자신의 출전 병력 5% 회복.', flag: 'killHeal' },
   fireTarget: { description: '불붙은 칸의 적에게 피해 +15%.', attack: 15, condition: 'fireTarget' },
   deathGuard: { description: '인접 아군이 전사하면 방어력 +15%. 중첩 불가.', flag: 'deathGuard' },
   camp: { description: '병영에서 받는 피해 15% 감소.', guard: 15, condition: 'camp' },
@@ -83,20 +96,20 @@ export const passiveRules: Record<string, Passive> = {
   full: { description: '병력이 최대일 때 피해 +15%.', attack: 15, condition: 'full' },
   woundedTarget: { description: '병력 절반 이하인 적에게 피해 +15%.', attack: 15, condition: 'woundedTarget' },
   gate: { description: '관문에서 피해 +15%, 받는 피해 10% 감소.', attack: 15, guard: 10, condition: 'gate' },
-  lowMorale: { description: '전의가 40 미만인 적에게 부여하는 약화 효과 +20%.', flag: 'lowMorale' },
+  lowMorale: { description: '사기가 40 미만인 적에게 부여하는 약화 효과 +20%.', flag: 'lowMorale' },
   damagedTarget: { description: '피해를 받은 적에게 물리 피해 +15%.', attack: 15, condition: 'damagedTarget' },
   captain: { description: '총대장과 인접하면 받는 피해 15% 감소.', guard: 15, condition: 'captain' },
   stillImmune: { description: '이동하지 않았으면 저지 면역.', flag: 'stillImmune' },
   gateGuard: { description: '성문·관문에 인접하면 받는 피해 15% 감소.', guard: 15, condition: 'nearGate' },
   tyranny: { description: '인접 아군의 피해 +10%, 받는 피해 +5%.', flag: 'tyranny' },
   desperate: { description: '생존 아군 수가 적보다 적으면 군략 피해 +15%.', attack: 15, condition: 'outnumbered' },
-  opening: { description: '첫 차례 시작에 인접 아군 전의 +10.', flag: 'opening' },
+  opening: { description: '첫 차례 시작에 인접 아군 방어력 +15%, 1턴.', flag: 'opening' },
   allyCounter: { description: '인접 아군이 있으면 반격 피해 +15%.', attack: 15, condition: 'allyCounter' },
   immune: { description: '저지 지속 1차례 감소.', flag: 'immune' },
   terrainBoth: { description: '숲·산지에서 피해 +15%, 받는 피해 10% 감소.', attack: 15, guard: 10, condition: 'terrain' },
   campRange: { description: '병영에서 받는 원거리 피해 15% 감소.', guard: 15, condition: 'campRange' },
   healthyCounter: { description: '병력 절반 이상이면 반격 피해 +15%.', attack: 15, condition: 'healthyCounter' },
-  deathMorale: { description: '아군 전사 시 전의 +10.', flag: 'deathMorale' },
+  deathHeal: { description: '아군 전사 시 자신의 출전 병력 5% 회복.', flag: 'deathHeal' },
   rangedGuardAura: { description: '인접 노병이 받는 피해 10% 감소.', flag: 'rangedGuardAura' },
   waitAura: { description: '대기 시 인접 아군에게 피해 감소 10% 부여.', flag: 'waitAura' },
   paired: { description: '같은 적에 인접한 아군이 있으면 피해 +15%.', attack: 15, condition: 'paired' },
@@ -111,7 +124,7 @@ export const passiveRules: Record<string, Passive> = {
   waterShot: { description: '강가에서 자신과 인접 아군의 사격 피해 +10%.', flag: 'waterShot' },
   waterDebuff: { description: '물·강가의 적에게 부여하는 약화 효과 +20%.', flag: 'waterDebuff' },
   targetWater: { description: '물·강가의 적에게 사격 피해 +15%.', attack: 15, condition: 'targetWater' },
-  moraleGuard: { description: '인접 아군의 전의 손실 30% 감소.', flag: 'moraleGuard' },
+  moraleGuard: { description: '인접 아군의 사기 손실 30% 감소.', flag: 'moraleGuard' },
   guardFormation: { description: '인접 방패병·창병이 있으면 받는 피해 10% 감소.', guard: 10, condition: 'formation' },
   home: { description: '전투 시작 위치에서 1칸 이내면 받는 피해 15% 감소.', guard: 15, condition: 'home' },
   fortified: { description: '이동하지 않았으면 받는 전법·원거리 피해 15% 감소.', guard: 15, condition: 'fortified' },
@@ -175,7 +188,7 @@ export const subTraits: Record<string, Passive & { name: string }> = {
   strategist: { name: '책사', description: '군략 전법 피해 +10%.' },
   pursuit: { name: '추격', description: '병력 절반 이하인 적에게 피해 +15%.' },
   armorPierce: { name: '파갑', description: '대상의 방어력 10% 무시.' },
-  cooperate: { name: '협격', description: '연계 공격 피해 +15%.' },
+  cooperate: { name: '협격', description: '대상과 인접한 다른 아군이 있으면 자신의 일반 공격 피해 +15%.' },
   iron: { name: '철벽', description: '받는 일반 공격 피해 10% 감소.' },
   insight: { name: '간파', description: '받는 전법 피해 10% 감소.' },
   grit: { name: '불굴', description: '병력 30% 이하에서 받는 피해 15% 감소.' },
@@ -184,9 +197,9 @@ export const subTraits: Record<string, Passive & { name: string }> = {
   aide: { name: '보좌', description: '인접 아군이 받는 피해 5% 감소. 중첩 불가.' },
   trail: { name: '험로답파', description: '숲·산지 이동 비용 -1. 최소 1.' },
   haste: { name: '속공', description: '행동 순서 점수 +8.' },
-  elated: { name: '고양', description: '적 격파 시 전의 +10.' },
+  elated: { name: '고양', description: '적 격파 시 사기 추가 +5, 자신의 출전 병력 3% 회복.' },
   medicine: { name: '의술', description: '병력 회복 효과 +20%.' },
-  order: { name: '군율', description: '자기 차례 시작 시 전의 +5.' },
+  order: { name: '군율', description: '자신의 사기 손실 50% 감소.' },
   prepare: { name: '정비', description: '대기 시 다음 차례까지 받는 피해 10% 감소.' },
 }
 export const subArts: Record<string, SevenArt> = {
@@ -280,7 +293,7 @@ const roster = `조조|shield|난세의 간웅|leader|패자의 군령|buffArea
 고승|crossbow|고지사수|highShot|산중낙석|strategyArea|60,61,58,31
 장만성|spear|신상사|moraleAura|황건진군|buffArea|76,58,73,50
 관해|spear|군세압박|moreTroops|포위강습|strike|84,40,75,28
-배원소|cavalry|약탈|killMorale|노략돌격|charge|68,30,54,22
+배원소|cavalry|약탈|killHeal|노략돌격|charge|68,30,54,22
 주창|shield|의협|benevolent|호위분전|quick|82,42,64,30
 파재|crossbow|초야매복|ambush|초야화계|fire|65,72,72,45
 팽탈|spear|협공태세|paired|협격찌르기|quick|69,43,60,28
@@ -315,7 +328,7 @@ const roster = `조조|shield|난세의 간웅|leader|패자의 군령|buffArea
 순우경|shield|군량수비|campRange|오소방진|defendArea|74,42,68,35
 고람|spear|견진|healthyCounter|진형붕괴|sweep|84,57,78,44
 문추|cavalry|맹추|momentum|연진추격|charge|95,30,82,22
-유벽|shield|잔군규합|deathMorale|잔군분전|quick|67,42,61,35
+유벽|shield|잔군규합|deathHeal|잔군분전|quick|67,42,61,35
 한맹|cavalry|보급호위|rangedGuardAura|수송로 돌파|through|83,41,73,30
 저수|crossbow|지구전|waitAura|견벽청야|defendArea|32,93,88,89
 여광|spear|쌍장협공|paired|협공창격|quick|69,39,61,32
@@ -332,7 +345,7 @@ const roster = `조조|shield|난세의 간웅|leader|패자의 군령|buffArea
 유종|shield|친위의존|pairedGuard|호위명령|defendArea|30,53,40,58
 괴월|crossbow|형주지략|waterDebuff|도하교란|debuff|29,88,64,85
 장윤|crossbow|수로경계|targetWater|수로제압|shoot|64,52,66,47
-부손|crossbow|설득|lowMorale|전의와해|debuff|25,79,43,77
+부손|crossbow|설득|cruel|사기와해|debuff|25,79,43,77
 조순|cavalry|호표선봉|first|호표돌진|charge|77,54,76,42
 하후은|cavalry|검위|healthyCounter|청강참|strike|74,40,62,35
 모개|shield|군정|moraleGuard|군율정비|cleanse|43,78,70,88
@@ -373,7 +386,7 @@ tune('허저', { cooldown: 2, power: 135 }); tune('서황', { power: 135, remove
 tune('장합', { cooldown: 2, power: 120, selfEffects: { guard: 10 } }); tune('등애', { terrainBonus: true })
 tune('하후돈', { power: 135 }); tune('장비', { power: 55, effects: { attack: -15 } })
 tune('마초', { push: true }); tune('감녕', { power: 115, morale: -15 })
-tune('능통', { power: 115, selfEffects: { guard: 10 } }); tune('손책', { selfMorale: 15 })
+tune('능통', { power: 115, selfEffects: { guard: 10 } }); tune('손책', { selfMorale: 10 })
 tune('한당', { cooldown: 2, power: 115, selfEffects: { guard: 10 } }); tune('정봉', { cooldown: 2, power: 115, effects: { attack: -15 } })
 tune('서성', { power: 55, effects: { move: -1 } }); tune('장임', { power: 120, terrainBonus: true })
 tune('엄안', { range: 0, heal: 8, effects: { guard: 15, counter: 15 } })
@@ -382,7 +395,7 @@ tune('가후', { power: 110, effects: { attack: -15, defense: -15 } }); tune('�
 tune('서서', { power: 120, removeBuff: true }); tune('악진', { cooldown: 2, power: 115, selfEffects: { guard: 10 } })
 tune('이전', { cooldown: 2, power: 110, effects: { attack: -15 } }); tune('유엽', { range: 3, power: 65 })
 tune('위연', { power: 150, selfEffects: { defense: -15 } }); tune('법정', { power: 115, effects: { mark: 20 } })
-tune('초선', { effects: { attack: -15, noCounter: 1 }, morale: -15 }); tune('강유', { selfMorale: 15 })
+tune('초선', { effects: { attack: -15, noCounter: 1 }, morale: -10 }); tune('강유', { selfMorale: 15 })
 tune('장각', { power: 60, morale: -10 }); tune('팽탈', { power: 90, effects: { defense: -15 } })
 tune('파재', { power: 100 }); tune('주창', { cooldown: 2, power: 115, selfEffects: { guard: 15 } })
 tune('한충', { range: 0, cleanse: true }); tune('손중', { power: 115, effects: { move: -1 } })
@@ -400,7 +413,7 @@ tune('원담', { selfMorale: 10 }); tune('원희', { cooldown: 2, power: 115, se
 tune('원상', { selfMorale: 10 }); tune('원소', { effects: { attack: 15 }, morale: 15 })
 tune('여상', { power: 90, effects: { move: -1 } }); tune('채모', { terrainBonus: true })
 tune('괴월', { effects: { attack: -15, move: -1 } }); tune('장윤', { cooldown: 2, power: 95, effects: { move: -1 } })
-tune('부손', { cooldown: 1, effects: undefined, morale: -20 }); tune('조순', { push: true })
+tune('부손', { cooldown: 1, effects: { defense: -10 }, morale: -20 }); tune('조순', { push: true })
 tune('하후은', { power: 135, pierce: 15 }); tune('모개', { morale: 10 })
 tune('곽회', { power: 55, effects: { move: -1 } }); tune('비요', { cooldown: 1, power: 95 })
 tune('대릉', { power: 100 }); tune('양서', { effects: { defense: -15 }, morale: -10 })
@@ -446,8 +459,8 @@ export function sevenArtDescription(art: SevenArt) {
   if (art.heal) text.push(`출전 병력 ${art.heal}% 회복 · 누적 상한 20%`)
   const labels: Record<SevenEffectKind, string> = { attack: '공격', defense: '방어', guard: '피해 감소', move: '이동', pin: '저지', immune: '저지 면역', counter: '반격', noCounter: '반격 봉쇄', mark: '아군 후속 피해', link: '연결 피해', protect: '피해 대신 부담' }
   for (const [key, value] of Object.entries(art.effects ?? {})) text.push(`${labels[key as SevenEffectKind]} ${value > 0 ? '+' : ''}${value}${key === 'move' ? '칸' : ['pin', 'immune', 'noCounter'].includes(key) ? '' : '%'}`)
-  if (art.morale) text.push(`대상 전의 ${art.morale > 0 ? '+' : ''}${art.morale}`)
-  if (art.selfMorale) text.push(`자신·인접 아군 전의 +${art.selfMorale}`)
+  if (art.morale) text.push(`대상 사기 ${art.morale > 0 ? '+' : ''}${art.morale}`)
+  if (art.selfMorale) text.push(`자신·인접 아군 사기 +${art.selfMorale}`)
   if (art.cleanse) text.push('약화·저지 해제')
   if (art.removeBuff) text.push('방어 강화 제거')
   if (art.fire) text.push('발화')
