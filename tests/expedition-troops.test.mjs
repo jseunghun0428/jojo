@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { assignedTroops, expeditionCampaign, troopBudget, troopCapacity } from '../src/expedition.ts'
 
+import { studies } from '../src/research.ts'
+
 const reduce = (state, action) => campaignReducer(state, action, expeditionCampaign)
 const assign = (state, id, count) => reduce(state, { type: 'assignTroops', id, count })
 const lobby = () => reduce(reduce(createCampaign(true), { type: 'recommended' }), { type: 'confirmDraft' })
@@ -164,12 +166,23 @@ test('old expedition saves migrate inventory, shop, pending rewards and injured 
   const assigned = assign(camp, unit.id, 3500)
   saveCampaign(assigned, 'expedition')
   assert.deepEqual(loadCampaign('expedition'), JSON.parse(JSON.stringify(assigned)))
-  saveCampaign({...assigned,gold:0,research:{morale:6,spirit:3}},'expedition')
+  saveCampaign({...assigned,gold:0,research:{morale:6,spirit:3,physical:1,strategy:2,area:4,weakness:5,healing:1}},'expedition')
   const converted=loadCampaign('expedition')
-  assert.deepEqual(converted.research,{morale:5,spirit:3})
-  assert.equal(converted.gold,230)
+  assert.deepEqual(converted.research,{morale:5})
+  assert.equal(converted.gold,2110)
   saveCampaign(converted,'expedition')
-  assert.equal(loadCampaign('expedition').gold,230)
+  assert.equal(loadCampaign('expedition').gold,2110)
+  assert.equal(Object.keys(studies).length,16)
+  assert.equal(studies.morale.group,'군수')
+  assert.ok(Object.values(studies).every(study=>study.group!=='전군'))
+  for (const id of ['attack','defense']) assert.equal(reduce(camp,{type:'research',id}),camp)
+  const oldResearch={attack:10,defense:2,morale:4,shieldDefense:2}
+  saveCampaign({...assigned,gold:100,research:oldResearch},'expedition')
+  const refunded=loadCampaign('expedition')
+  assert.deepEqual(refunded.research,{morale:4,shieldDefense:2})
+  assert.equal(refunded.gold,100+2350+230)
+  saveCampaign(refunded,'expedition')
+  assert.equal(loadCampaign('expedition').gold,refunded.gold)
   const grown = reduce({ ...assigned, gold: 105 }, { type: 'research', id: 'capacity' })
   const budget = troopBudget(grown)
   saveCampaign(grown, 'expedition')

@@ -27,7 +27,9 @@ import type { ItemId, Point } from './data.ts'
 import { ExpeditionTitle } from './ExpeditionTitle.tsx'
 import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, expeditionCampaign, isLateRegularStage, enemyResearchFor, TROOP_LIMIT, troopBudget, troopCapacity } from './expedition.ts'
 import { studies, studyIds, studyCost, recruitCounts, recruitCost } from './research.ts'
-import { moraleBand, defaultSevenLoadout, passiveRules, sevenArtDescription, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
+import { openingIds, termsFor, gradeOf } from './seven-ranks.ts'
+import { available, drawPrice, pools } from './training.ts'
+import { moraleBand, baseSkills, emptySlots, passiveRules, sevenArtDescription, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
 import type { SevenClass, SevenLoadout } from './seven-abilities.ts'
 import { lateBattleFactors, lateBattleMultiplier, lateBattleStart, sevenArtArea, sevenArtPreview, sevenArtTargets } from './seven-combat.ts'
 
@@ -69,25 +71,26 @@ function TroopFilter({ value, onChange, landOnly }: { value: TroopFilterValue; o
 
 function Draft({ state, dispatch, data }: ScreenProps) {
   const [troopFilter, setTroopFilter] = useState<TroopFilterValue>('')
-  const cost = draftCost(state.roster)
+  const cost = draftCost(state.roster, data.expedition)
   return <section className="panel draft-panel">
       <div className="panel-heading">
-        <div><h1>최초 장수 편성</h1><p>장수를 고르고 총대장을 지정하세요.</p></div>
+        <div><h1>최초 장수 편성</h1><p>장수를 고르고 총대장을 지정하세요.{data.expedition && " S 4 · A 3 · B 2 · C 1점 (최초 편성만 적용)"}</p></div>
         <strong className="counter">코스트 <b>{cost}</b> / {DRAFT_LIMIT}</strong>
       </div>
       <TroopFilter value={troopFilter} onChange={setTroopFilter} landOnly={data.source === 'jo'} />
       <div className="draft-grid">
-        {starterIds.filter((id) => !troopFilter || (data.expedition ? sevenFilterFor(officerById[id].name) : data.source === 'jo' ? resolveDeployment(officerById[id].role, data.officers[id]?.classId, state.troopClasses?.[id]).troopClass
+        {(data.expedition ? openingIds : starterIds).filter((id) => !troopFilter || (data.expedition ? sevenFilterFor(officerById[id].name) : data.source === 'jo' ? resolveDeployment(officerById[id].role, data.officers[id]?.classId, state.troopClasses?.[id]).troopClass
           : troopClassFor(officerById[id].role, data.officers[id]?.classId)) === troopFilter).map((id) => {
           const officer = officerById[id]
+          const points = data.expedition ? termsFor(officer.name).cost : officer.cost
           const active = state.roster.includes(id)
           const captain = state.captain === id
           return <article className={`officer-card ${active ? 'chosen' : ''}`} key={id}>
-            <button className="officer-select" aria-pressed={active} disabled={!active && cost + officer.cost > DRAFT_LIMIT}
+            <button className="officer-select" aria-pressed={active} disabled={!active && cost + points > DRAFT_LIMIT}
               onClick={() => dispatch({ type: 'draft', id })}>
               <RoleIcon role={officer.role} name={officer.name} />
-              <span><strong>{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} />{data.expedition && <small>{sevenOfficers[officer.name].trait.name} · {sevenOfficers[officer.name].art.name}</small>}</span>
-              <span className="officer-cost" aria-label={`코스트 ${officer.cost}`}>{officer.cost}</span>
+              <span><strong>{data.expedition && <Rank name={officer.name} />}{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} />{data.expedition && <small>{baseSkills(officer.name).trait.name} · {baseSkills(officer.name).art.name}</small>}</span>
+              <span className="officer-cost" aria-label={`코스트 ${points}`}>{points}</span>
             </button>
             {active && <button className="captain-choice" disabled={captain} onClick={() => dispatch({ type: 'captain', id })}>
               {captain ? '◆ 총대장' : '총대장 지정'}
@@ -97,29 +100,34 @@ function Draft({ state, dispatch, data }: ScreenProps) {
       </div>
       <div className="draft-footer">
         <button className="secondary" onClick={() => dispatch({ type: 'recommended' })}>추천 편성</button>
-        <button className="primary" disabled={!state.captain} onClick={() => dispatch({ type: 'confirmDraft' })}>편성 완료</button>
+        <button className="primary" disabled={!state.captain || cost > DRAFT_LIMIT} onClick={() => dispatch({ type: 'confirmDraft' })}>편성 완료</button>
       </div>
   </section>
 }
 
 function SevenAbilityEditor({ id, state, dispatch }: Pick<ScreenProps, 'state' | 'dispatch'> & { id: string }) {
   const name = officerById[id].name, officer = sevenOfficers[name]
-  const loadout = state.abilityLoadouts?.[id] ?? defaultSevenLoadout(name)
+  const base = baseSkills(name)
+  const loadout = state.abilityLoadouts?.[id] ?? emptySlots()
   const change = (kind: keyof SevenLoadout, slot: number, value: string) => {
     const next: SevenLoadout = { traits: [...loadout.traits], arts: [...loadout.arts] }
     next[kind][slot] = value || null
     dispatch({ type: 'abilityLoadout', id, loadout: next })
   }
   return <details className="ability-editor">
-    <summary>특기·전법 편성 · {officer.trait.name} / {officer.art.name}</summary>
-    <p><strong>전용 특기 · {officer.trait.name}</strong><small>{passiveRules[officer.trait.rule].description}</small></p>
-    <p><strong>전용 전법 · {officer.art.name}</strong><small>{sevenArtDescription(officer.art)}</small></p>
-    {(['traits', 'arts'] as const).map(kind => <fieldset key={kind}><legend>서브 {kind === 'traits' ? '특기' : '전법'} · 2칸</legend>
-      {loadout[kind].map((selected, slot) => <label key={slot}>{kind === 'traits' ? '특기' : '전법'} {slot + 1}
-        <select aria-label={`${name} 서브 ${kind === 'traits' ? '특기' : '전법'} ${slot + 1}`} value={selected ?? ''}
+    <summary>특기·전법 편성 · {base.trait.name} / {base.art.name}</summary>
+    <p><strong>특기 1 · {base.traitId ? "공용" : "개인"} 고정 · {base.trait.name}</strong><small>{base.trait.description}</small></p>
+    <p><strong>전법 1 · {base.artId ? "공용" : "개인"} 고정 · {base.art.name}</strong><small>{sevenArtDescription(base.art)}</small></p>
+    <small>야영지 수련소에서 획득한 능력만 추가할 수 있습니다. 해제하면 보관함으로 돌아갑니다.</small>
+    {(['traits', 'arts'] as const).map(kind => <fieldset key={kind}><legend>추가 {kind === 'traits' ? '특기' : '전법'} · 2칸</legend>
+      {loadout[kind].map((selected, slot) => <label key={slot}>{kind === 'traits' ? '특기' : '전법'} {slot + 2}
+        <select aria-label={`${name} 서브 ${kind === 'traits' ? '특기' : '전법'} ${slot + 2}`} value={selected ?? ''}
           onChange={event => change(kind, slot, event.target.value)}>
           <option value="">장착 안 함</option>
-          {Object.entries(kind === 'traits' ? subTraits : subArts).filter(([, item]) => !('troop' in item) || !item.troop || item.troop === officer.troop)
+          {Object.entries(kind === 'traits' ? subTraits : subArts).filter(([key, item]) =>
+            key !== (kind === 'traits' ? base.traitId : base.artId) &&
+            (key === selected || available(state,kind,key) > 0) &&
+            (!('troop' in item) || !item.troop || item.troop === officer.troop))
             .map(([key, item]) => <option key={key} value={key} disabled={loadout[kind].some((value, index) => index !== slot && value === key)}>
               {item.name}{'cooldown' in item ? ` · ${item.cooldown}턴` : ''}{'troop' in item && item.troop ? ` · ${sevenClasses[item.troop as SevenClass].name}` : ''}
             </option>)}
@@ -191,7 +199,7 @@ function FirstBattleLobby({ state, dispatch, data }: ScreenProps) {
         const officer = officerById[id]
         return <div className="shop-row" key={id}>
           <RoleIcon role={officer.role} name={officer.name} />
-          <div><strong>{officer.name}</strong><br /><TroopClassSelect {...{ id, state, dispatch, data }} />
+          <div><strong>{data.expedition && <Rank name={officer.name} />}{officer.name}</strong><br /><TroopClassSelect {...{ id, state, dispatch, data }} />
             {data.expedition && <TroopAssignment {...{ id, state, dispatch }} />}</div>
           {id === state.captain && <span className="tag">총대장</span>}
         </div>
@@ -237,10 +245,10 @@ function UnitDetails({ unit, map, terrainNames, grid, enemyResearch }: { enemyRe
     <p className="unit-stats">이동 {movementLimit(unit)} · 사거리 {attackRangeLabel(unit, grid)}</p>
     {unit.seven && unit.seven.effects.length > 0 && <p className="unit-stats seven-effects">
       {unit.seven.effects.map((effect, index) => {
-        const label = ({ attack: '공격', defense: '방어', guard: '피해 감소', move: '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', noCounter: '반격 봉쇄', mark: '표식', link: '연결', protect: '호위' }[effect.kind])
-        const amount = ['pin','immune','noCounter'].includes(effect.kind) ? ''
+        const label = ({ attack: '공격', defense: '방어', guard: '피해 감소', move: '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', confusion: '혼란 (행동·반격 불가, 방어력 -10%)', noCounter: '반격 봉쇄', mark: '표식', link: '연결', protect: '호위' }[effect.kind])
+        const amount = ['pin','immune','confusion','noCounter'].includes(effect.kind) ? ''
           : ` ${effect.value > 0 ? '+' : ''}${effect.value}${effect.kind === 'move' ? '칸' : '%'}`
-        return <span key={index}>{label}{amount} · {effect.until > unit.seven!.turn ? '다음 행동까지' : '이번 행동까지'}</span>
+        return <span key={index}>{label}{amount} · {effect.until - unit.seven!.turn >= 2 ? '다음 2턴 동안' : effect.until > unit.seven!.turn ? '다음 행동까지' : '이번 행동까지'}</span>
       })}
     </p>}
     {unit.seven && <details className="ability-status" onToggle={event => {
@@ -249,8 +257,9 @@ function UnitDetails({ unit, map, terrainNames, grid, enemyResearch }: { enemyRe
       if (panel && details.open) panel.scrollTop += details.getBoundingClientRect().top - panel.getBoundingClientRect().top
     }}>
       <summary>특기·전법 상세 · {sevenArts(unit.name, unit.seven).map(({ id, art }) => `${art.name} ${unit.seven!.cooldowns[id] || '준비'}`).join(' / ')}</summary>
-      <p>전용 특기 · {sevenOfficers[unit.name].trait.name}<small>{passiveRules[sevenOfficers[unit.name].trait.rule].description}</small></p>
-      {unit.seven.loadout.traits.map((id, slot) => <p key={slot}>서브 특기 {slot + 1} · {id ? subTraits[id].name : '없음'}{id && <small>{subTraits[id].description}</small>}</p>)}
+      {unit.seven.ranked ? <p><Rank name={unit.name} />특기 1 · {baseSkills(unit.name).trait.name}<small>{baseSkills(unit.name).trait.description}</small></p>
+        : <p>전용 특기 · {sevenOfficers[unit.name].trait.name}<small>{passiveRules[sevenOfficers[unit.name].trait.rule].description}</small></p>}
+      {unit.seven.loadout.traits.map((id, slot) => <p key={slot}>특기 {slot + 2} · {id ? subTraits[id].name : '없음'}{id && <small>{subTraits[id].description}</small>}</p>)}
       {sevenArts(unit.name, unit.seven).map(({ id, art }) => <p key={id}>{art.name} · {(unit.seven!.cooldowns[id] ?? 0) > 0 ? `남은 ${unit.seven!.cooldowns[id]}턴` : '사용 가능'}<small>{sevenArtDescription(art)}</small></p>)}
       {unit.side === 'enemy' && enemyResearch && <p>적군 연구 · {researchSummary(enemyResearch)}</p>}
       <p>전투 중 회복 {unit.seven.healed}/{Math.floor(unit.hp * .2)}명</p>
@@ -486,14 +495,15 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
     : mode === 'items' ? '사용할 도구를 고르세요.'
     : pendingMove ? '명령을 선택하세요. 다른 아군을 선택하면 이동이 취소됩니다.'
     : active?.moved ? '장수의 명령을 선택하세요.'
+    : active?.seven ? '파란 칸으로 이동하거나 제자리에서 행동하세요. 적과 인접한 칸에 들어가면 이동이 끝납니다.'
     : active ? '파란 칸으로 이동하세요. 제자리에서 행동하려면 장수가 있는 칸을 누르세요.'
     : selected?.done ? '이 장수는 이번 턴의 행동을 마쳤습니다.'
     : '지도에서 장수를 선택하세요.'
 
   const detailUnit = (inspected && unitAt(battle, inspected)) || selected || automated
   const danger = allies.some(u => u.captain && u.currentHP <= u.hp * .3)
-  const predictions = sevenPreview.map(({ target, damage }) => ({
-    point: target, text: damage ? '−' + damage : '지원·약화',
+  const predictions = sevenPreview.map(({ target, damage, chance }) => ({
+    point: target, text: chance !== undefined ? `혼란 ${chance}%` : damage ? '−' + damage : '지원·약화',
   }))
   if (forecast && target) predictions.push({ point: target,
     text: `−${forecast.damage} · ${forecast.hit}%\n잔여 ${Math.max(0,target.currentHP-forecast.damage)}${forecast.counter ? ' · 반격 가능' : ''}` })
@@ -629,7 +639,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       <div className="terrain-status">
         {!data.expedition && <span>목표 · {objective}</span>}
         <strong>지형 {terrainName ?? '—'}{tileBurning && ' · 화계'}</strong>
-        {sevenPreview.map(({ target, damage }) => <span key={target.id}>{target.name}{damage > 0 ? ` · 예상 피해 ${damage}` : ' · 지원/약화 대상'}</span>)}
+        {sevenPreview.map(({ target, damage, chance }) => <span key={target.id}>{target.name}{chance !== undefined ? ` · 혼란 성공률 ${chance}%` : damage > 0 ? ` · 예상 피해 ${damage}` : ' · 지원/약화 대상'}</span>)}
         {support && target && 'energy' in support && <span>{target.name} · 기력 {support.energy! > 0 ? '+' : ''}{support.energy}</span>}
         {support && target && 'hp' in support && <span>{target.name} · 병력 +{support.hp}</span>}
         {support && target && 'cleanse' in support && <span>{target.name} · {support.cleanse} 해제</span>}
@@ -689,12 +699,45 @@ function MilitaryResearch({ state, dispatch }: Pick<ScreenProps, 'state' | 'disp
   </section>
 }
 
+function Rank({name}: {name:string}) {
+  const rank = gradeOf(name)
+  return <b className={'rank rank-' + rank}>{rank}</b>
+}
+
+function Training({state,dispatch}: Pick<ScreenProps,'state'|'dispatch'>) {
+  const [kind,setKind] = useState<'traits'|'arts'>('traits')
+  const last = state.lastDraw
+  const entries = Object.entries(pools[kind])
+  return <section className="military-research training">
+    <h3>수련소 · 군자금 {state.gold} G</h3>
+    <div className="camp-tabs">{(['traits','arts'] as const).map(k =>
+      <button key={k} aria-pressed={kind===k} onClick={()=>setKind(k)}>{k==='traits'?'특기':'전법'} 뽑기</button>)}</div>
+    <p>공용 {entries.length}종 균등 확률 · 중복 획득 가능 · 10회는 10% 할인</p>
+    <div className="camp-tabs">{[1,5,10].map(n=>{
+      const price = drawPrice(kind,n)
+      return <button className="secondary" key={n} disabled={state.gold<price}
+        onClick={()=>dispatch({type:'draw',kind,rolls:Array.from({length:n},()=>Math.random())})}>{n}회 · {price} G</button>
+    })}</div>
+    <p role="status">{last && <>최근 획득 · {last.ids.map(id=>pools[last.kind][id].name).join(' / ')}</>}</p>
+    <h3>보관함 · 사용 가능 / 총 보유</h3>
+    <p>출전 편성에서 장수별로 장착하세요. 해제하면 반환됩니다. 이름을 누르면 효과를 볼 수 있습니다.</p>
+    <div className="training-stock">{entries.map(([id,item])=>{
+      const total = state.stock?.[kind][id] ?? 0
+      const troop = kind==='arts' && subArts[id].troop
+      const worn = state.roster.filter(key=>state.abilityLoadouts?.[key]?.[kind].includes(id))
+      return <details key={id}><summary><b>{available(state,kind,id)} / {total}</b>{item.name}{troop && ' · '+sevenClasses[troop].name}</summary>
+        <p>{kind==='traits'?subTraits[id].description:sevenArtDescription(subArts[id])}</p>
+        {!!worn.length && <small>장착 · {worn.map(key=>officerById[key].name).join(', ')}</small>}</details>
+    })}</div>
+  </section>
+}
+
 function Camp({ state, dispatch, data }: ScreenProps) {
   const [troopFilter, setTroopFilter] = useState<TroopFilterValue>('')
   const fieldLimit = data.expedition ? EXPEDITION_FIELD_LIMIT : FIELD_LIMIT
   const matchesTroop = (id: string) => !troopFilter || (data.expedition
     ? sevenFilterFor(officerById[id].name) : troopClassFor(officerById[id].role, data.officers[id]?.classId)) === troopFilter
-  const [tab, setTab] = useState<'shop' | 'lineup' | 'research' | 'troops'>(data.expedition ? 'lineup' : 'shop')
+  const [tab, setTab] = useState<'shop' | 'lineup' | 'research' | 'troops' | 'training'>(data.expedition ? 'lineup' : 'shop')
   const firstBattle = state.phase === 'draft'
   const atEnd = !firstBattle && state.stage === STAGE_COUNT
   const nextStage = data.stages[firstBattle ? 0 : state.stage]
@@ -723,13 +766,15 @@ function Camp({ state, dispatch, data }: ScreenProps) {
       <button aria-pressed={tab === 'shop'} onClick={() => setTab('shop')}>{data.expedition ? '장수 영입' : '대기 상점'}</button>
       <button aria-pressed={tab === 'lineup'} onClick={() => setTab('lineup')}>출전 편성 · {state.lineup.length}/{fieldLimit}</button>
       {troops && <>
+        <button aria-pressed={tab === 'training'} onClick={() => setTab('training')}>수련소</button>
         <button aria-pressed={tab === 'troops'} onClick={() => setTab('troops')}>병력 모집</button>
         <button aria-pressed={tab === 'research'} onClick={() => setTab('research')}>군사 연구소</button>
         <strong className="camp-gold" aria-live="polite">군자금 {state.gold.toLocaleString('ko-KR')} G</strong>
       </>}
     </div>
     {(tab === 'shop' || tab === 'lineup') && <TroopFilter value={troopFilter} onChange={setTroopFilter} landOnly={data.source === 'jo'} />}
-    {tab === 'research' ? <MilitaryResearch state={state} dispatch={dispatch} />
+    {tab === 'training' ? <Training state={state} dispatch={dispatch} />
+    : tab === 'research' ? <MilitaryResearch state={state} dispatch={dispatch} />
     : tab === 'troops' && troops ? <section className="military-research">
       <p>모집한 병력은 예비 병력에 추가됩니다. 출전 편성에서 배치하세요.</p>
       <p>징병 제도 할인 {(state.research?.levy ?? 0) * 5}% · 총병력 한도 {TROOP_LIMIT.toLocaleString('ko-KR')}명</p>
@@ -745,9 +790,10 @@ function Camp({ state, dispatch, data }: ScreenProps) {
         {state.offers.officers.length === 0 && <p className="muted">이번 상점의 영입을 모두 마쳤습니다.</p>}
         {state.offers.officers.filter(matchesTroop).map((id) => {
           const officer = officerById[id]
+          const price = data.expedition ? termsFor(officer.name).price : officer.price
           return <div className="shop-row" key={id}><RoleIcon role={officer.role} name={officer.name} />
-            <div><strong>{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} />{data.expedition && <small>{sevenOfficers[officer.name].trait.name} · {sevenOfficers[officer.name].art.name}</small>}</div>
-            <button className="secondary" aria-label={`${officer.name} 영입 ${officer.price} G`} disabled={state.gold < officer.price} onClick={() => dispatch({ type: 'buy', kind: 'officers', id })}>{officer.price} G</button>
+            <div><strong>{data.expedition && <Rank name={officer.name} />}{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} />{data.expedition && <small>{baseSkills(officer.name).trait.name} · {baseSkills(officer.name).art.name}</small>}</div>
+            <button className="secondary" aria-label={`${officer.name} 영입 ${price} G`} disabled={state.gold < price} onClick={() => dispatch({ type: 'buy', kind: 'officers', id })}>{price} G</button>
           </div>
         })}
       </section>
@@ -781,7 +827,7 @@ function Camp({ state, dispatch, data }: ScreenProps) {
         const cannotJoin = !deployed && (state.lineup.length >= fieldLimit || (troops !== null && troops.reserve < TROOP_STEP))
         const available = state.treasures.filter((treasure) => state.equipment[id] === treasure || !Object.values(state.equipment).includes(treasure))
         return <div className="lineup-row" key={id}>
-          <div className="unit-header"><RoleIcon role={officer.role} name={officer.name} /><div><strong>{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} troopClass={data.source === 'jo' ? resolveDeployment(officer.role, data.officers[id]?.classId, state.troopClasses?.[id]).troopClass : state.troopClasses?.[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} /></div></div>
+          <div className="unit-header"><RoleIcon role={officer.role} name={officer.name} /><div><strong>{data.expedition && <Rank name={officer.name} />}{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} troopClass={data.source === 'jo' ? resolveDeployment(officer.role, data.officers[id]?.classId, state.troopClasses?.[id]).troopClass : state.troopClasses?.[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} /></div></div>
           <label><input type="checkbox" checked={deployed} disabled={captain || cannotJoin} onChange={() => dispatch({ type: 'lineup', id })} /> 출전</label>
           <button className="secondary" disabled={captain || cannotJoin} onClick={() => dispatch({ type: 'captain', id })}>{captain ? '◆ 총대장' : '총대장 지정'}</button>
           <TroopClassSelect {...{ id, state, dispatch, data }} />

@@ -10,9 +10,11 @@ import type { TroopClass } from './unit-classes.ts'
 import { webCampaign } from './jo-game.ts'
 import type { CampaignData } from './jo-game.ts'
 import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, TROOP_LIMIT, expeditionCampaign, prepareExpedition, troopBudget, troopCapacity } from './expedition.ts'
-import { studies, studyCost, recruitCounts, recruitCost, type Study, type Research } from './research.ts'
+import { studies, studyCost, removeRetiredStudies, recruitCounts, recruitCost, type Study, type Research } from './research.ts'
 import type { SpoilCounts } from './expedition.ts'
-import { makeSevenState, sevenOfficers, validSevenLoadout } from './seven-abilities.ts'
+import { openingIds, suggestedIds, termsFor } from './seven-ranks.ts'
+import { canEquip, draw, emptyStock, retireRemovedArts, type Kind, type Stock } from './training.ts'
+import { baseSkills, makeSevenState, sevenOfficers, validSevenLoadout } from './seven-abilities.ts'
 import type { SevenLoadout } from './seven-abilities.ts'
 import { beginSevenTurn, prepareSevenUnit } from './seven-combat.ts'
 
@@ -58,6 +60,8 @@ export type Campaign = {
   initialTroops?: number
   troopRulesVersion?: 2
   troopCapacityBase?: number
+  stock?: Stock
+  lastDraw?: { kind: Kind; ids: string[] }
   abilityLoadouts?: Record<string, SevenLoadout>
   troopAssignments?: Record<string, number>
   troopLosses?: number
@@ -85,6 +89,7 @@ export type Campaign = {
 }
 
 export type Action =
+  | { type: 'draw'; kind: Kind; rolls: number[] }
   | { type: 'abilityLoadout'; id: string; loadout: SevenLoadout }
   | { type: 'assignTroops'; id: string; count: number }
   | { type: 'research'; id: Study }
@@ -108,13 +113,13 @@ export function createCampaign(expedition = false): Campaign {
   return {
     phase: 'draft', progression: { ...initialProgression }, troopSizeVersion: 1, stage: 1, roster: [], captain: null, lineup: [], gold: 0,
     inventory: { salve: expedition ? 0 : 1, tonic: expedition ? 0 : 1 }, treasures: [], equipment: {},
-    ...(expedition && { troopAssignments: {}, troopRulesVersion: 2, troopCapacityBase: DEFAULT_ASSIGNMENT }),
+    ...(expedition && { stock: emptyStock(), troopAssignments: {}, troopRulesVersion: 2, troopCapacityBase: DEFAULT_ASSIGNMENT }),
     offers: { officers: [], treasures: [] }, battle: null,
   }
 }
 
-export function draftCost(roster: string[]) {
-  return roster.reduce((cost, id) => cost + officerById[id].cost, 0)
+export function draftCost(roster: string[], expedition = false) {
+  return roster.reduce((cost, id) => cost + (expedition ? termsFor(officerById[id].name).cost : officerById[id].cost), 0)
 }
 
 function sample(available: string[], rolls: number[]) {
@@ -170,10 +175,11 @@ function addToLineup(state: Campaign, id: string, data: CampaignData): Campaign 
 
 export function campaignReducer(state: Campaign, action: Action, data: CampaignData = webCampaign): Campaign {
   switch (action.type) {
+    case 'draw': return data.expedition ? draw(state, action.kind, action.rolls) : state
     case 'abilityLoadout': {
       if (!data.expedition || !state.roster.includes(action.id)
         || !(state.phase === 'camp' || state.phase === 'draft' && state.draftConfirmed)
-        || !validSevenLoadout(officerById[action.id].name, action.loadout)) return state
+        || !validSevenLoadout(officerById[action.id].name, action.loadout) || !canEquip(state, action.id, action.loadout)) return state
       const loadout: SevenLoadout = { traits: [...action.loadout.traits], arts: [...action.loadout.arts] }
       return { ...state, abilityLoadouts: { ...state.abilityLoadouts, [action.id]: loadout } }
     }
@@ -188,7 +194,7 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
       return { ...state, troopAssignments: { ...state.troopAssignments, [action.id]: action.count } }
     }
     case 'confirmDraft':
-      return state.phase === 'draft' && state.captain ? { ...state, draftConfirmed: true,
+      return state.phase === 'draft' && state.captain && (!data.expedition || draftCost(state.roster,true) <= DRAFT_LIMIT) ? { ...state, draftConfirmed: true,
         ...(data.expedition && { initialTroops: state.initialTroops ?? Math.min(EXPEDITION_FIELD_LIMIT, state.roster.length) * DEFAULT_ASSIGNMENT }),
       } : state
     case 'changeTroopClass':
@@ -208,18 +214,20 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
       return { ...state, troopClasses: { ...state.troopClasses, [action.id]: troopClass },
         loadouts: { ...state.loadouts, [action.id]: { siege, ship } } }
     }
-    case 'recommended':
+    case 'recommended': {
+      const ids = data.expedition ? suggestedIds : recommendedIds
       return state.phase === 'draft' && !state.draftConfirmed
-        ? { ...state, roster: [...recommendedIds], lineup: data.expedition ? recommendedIds.slice(0, EXPEDITION_FIELD_LIMIT) : [...recommendedIds], captain: recommendedIds[0] }
+        ? { ...state, roster: [...ids], lineup: [...ids], captain: ids[0] }
         : state
+    }
     case 'draft': {
-      if (state.phase !== 'draft' || state.draftConfirmed || !starterIds.includes(action.id)) return state
+      if (state.phase !== 'draft' || state.draftConfirmed || !(data.expedition ? openingIds : starterIds).includes(action.id)) return state
       if (state.roster.includes(action.id)) {
         const roster = state.roster.filter((id) => id !== action.id)
         return { ...state, roster, lineup: data.expedition ? expeditionLineup(roster, state.captain === action.id ? null : state.captain) : roster, captain: state.captain === action.id ? null : state.captain }
       }
       const roster = [...state.roster, action.id]
-      return draftCost(roster) <= DRAFT_LIMIT ? { ...state, roster, lineup: data.expedition ? expeditionLineup(roster, state.captain) : roster } : state
+      return draftCost(roster, data.expedition) <= DRAFT_LIMIT ? { ...state, roster, lineup: data.expedition ? expeditionLineup(roster, state.captain) : roster } : state
     }
     case 'captain': {
       if (state.phase === 'draft' && state.draftConfirmed) return state
@@ -234,7 +242,10 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
       return addToLineup(state, action.id, data)
     }
     case 'deploy':
-      if (state.phase === 'draft') return deploy(state, 1, data)
+      if (state.phase === 'draft') {
+        if (data.expedition && !state.draftConfirmed && draftCost(state.roster,true) > DRAFT_LIMIT) return state
+        return deploy(state, 1, data)
+      }
       if (state.phase !== 'camp') return state
       return state.stage === STAGE_COUNT ? { ...state, phase: 'complete' } : deploy(state, state.stage + 1, data)
     case 'battle': {
@@ -304,7 +315,8 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
       const offers = { ...state.offers, [action.kind]: state.offers[action.kind].filter((id) => id !== action.id) }
       if (action.kind === 'officers') {
         const officer = officerById[action.id]
-        return state.gold >= officer.price ? { ...state, gold: state.gold - officer.price, roster: [...state.roster, officer.id], offers,
+        const price = data.expedition ? termsFor(officer.name).price : officer.price
+        return state.gold >= price ? { ...state, gold: state.gold - price, roster: [...state.roster, officer.id], offers,
           ...(data.expedition && {
             initialTroops: state.initialTroops ?? Math.min(EXPEDITION_FIELD_LIMIT, state.roster.length) * DEFAULT_ASSIGNMENT,
             troopAssignments: { ...state.troopAssignments, [officer.id]: 0 },
@@ -399,6 +411,9 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
           && (save.phase !== 'battle' || save.battle?.units)) {
         if (source === 'expedition') {
           Reflect.deleteProperty(save, 'spoilChoices')
+          save.gold += removeRetiredStudies(save.research)
+          removeRetiredStudies(save.battle?.research)
+          removeRetiredStudies(save.battle?.enemyResearch)
           if (save.research?.morale === 6) {
             save.research.morale = studies.morale.max
             save.gold += studyCost('morale', 5)
@@ -456,9 +471,26 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
               delete unit.treasure
             }
           }
+          // Credit explicitly saved equipment once. Keep an ongoing pre-rank battle intact.
+          retireRemovedArts(save)
+          const migrateStock = !save.stock
+          save.stock ??= emptyStock()
           for (const id of save.roster) {
             const name = officerById[id]?.name
-            if (name && save.abilityLoadouts?.[id] && !validSevenLoadout(name, save.abilityLoadouts[id])) delete save.abilityLoadouts[id]
+            const slots = save.abilityLoadouts?.[id]
+            if (!slots) continue
+            if (!name || !validSevenLoadout(name, slots)) {
+              delete save.abilityLoadouts![id]
+              continue
+            }
+            const base = baseSkills(name)
+            for (const kind of ['traits','arts'] as const) {
+              slots[kind].forEach((key, i) => {
+                if (!key) return
+                if (migrateStock) save.stock![kind][key] = (save.stock![kind][key] ?? 0) + 1
+                if (key === (kind === 'traits' ? base.traitId : base.artId)) slots[kind][i] = null
+              })
+            }
           }
           if (save.battle) {
             for (const unit of save.battle.units) {

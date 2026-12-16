@@ -80,10 +80,9 @@ test('all expeditions replace flat enemy bonuses with bounded research based on 
     else {
       const specialty = { shield:'counter', spear:'pierce', cavalry:'charge', crossbow:'still' }
       assert.equal(research[specialty[sevenOfficers[enemies[0].name].troop]], stage.tier + 1)
-      assert.equal(research.attack ?? 0, stage.tier)
-      assert.equal(research.defense ?? 0, stage.tier)
+      assert.equal(Object.keys(research).length,1)
       for (const [id, level] of Object.entries(research)) assert.ok(level > 0 && level <= studies[id].max)
     }
   }
-  assert.deepEqual(enter(50).battle.enemyResearch, {attack:4, defense:4, still:5, strategy:4})
+  assert.deepEqual(enter(50).battle.enemyResearch, {still:5})
 })

@@ -1,3 +1,4 @@
+import { gradeOf } from './seven-ranks.ts'
 import type { Role } from './unit-classes.ts'
 
 export const BASE_MORALE = 50
@@ -13,16 +14,20 @@ export function moraleBand(value = BASE_MORALE) {
 }
 
 export const sevenClasses = {
-  shield: { name: '방패병', role: 'shieldInfantry', attack: 15, defense: 14, move: 3, range: 1, initiative: 0 },
-  spear: { name: '창병', role: 'pikeman', attack: 16, defense: 7, move: 4, range: 1, initiative: 10 },
-  cavalry: { name: '기병', role: 'lightCavalry', attack: 18, defense: 5, move: 6, range: 1, initiative: 20 },
-  crossbow: { name: '노병', role: 'crossbowman', attack: 15, defense: 4, move: 4, range: 2, initiative: 0 },
+  shield: { name: '방패병', role: 'shieldInfantry', attack: 15, defense: 14, move: 2, range: 1, initiative: 0 },
+  spear: { name: '창병', role: 'pikeman', attack: 16, defense: 7, move: 3, range: 1, initiative: 10 },
+  cavalry: { name: '기병', role: 'lightCavalry', attack: 18, defense: 5, move: 4, range: 1, initiative: 20 },
+  crossbow: { name: '노병', role: 'crossbowman', attack: 15, defense: 4, move: 2, range: 2, initiative: 0 },
 } as const
 export type SevenClass = keyof typeof sevenClasses
 export type SevenLoadout = { traits: [string | null, string | null]; arts: [string | null, string | null] }
-export type SevenEffectKind = 'attack' | 'defense' | 'guard' | 'move' | 'pin' | 'immune' | 'counter' | 'noCounter' | 'mark' | 'link' | 'protect'
+export type SevenEffectKind = 'attack' | 'defense' | 'guard' | 'move' | 'pin' | 'immune' | 'counter' | 'confusion' | 'noCounter' | 'mark' | 'link' | 'protect'
+export function sevenEffectDuration(kind: SevenEffectKind, value: number) {
+  return value < 0 || ['pin','confusion','noCounter','mark','link'].includes(kind) ? 2 : 1
+}
 export type SevenEffect = { kind: SevenEffectKind; value: number; until: number; source: string }
 export type SevenState = {
+  ranked?: boolean
   loadout: SevenLoadout; cooldowns: Record<string, number>; effects: SevenEffect[]; turn: number; begunRound: number
   healed: number; survived: boolean; moved: number; lastArt?: string; lastSchool?: string; lastTarget?: string
   moraleLosses?: number; previousCell?: {x:number;y:number}
@@ -44,7 +49,7 @@ export const passiveRules: Record<string, Passive> = {
   immortal: { description: '전투당 한 번 치명상에서 병력 1로 생존.', flag: 'immortal' },
   rear: { description: '인접 아군의 차례 시작 시 저지 해제. 하루 1회.', flag: 'rear' },
   woundedGuard: { description: '병력 절반 이하일 때 받는 피해 15% 감소.', guard: 15, condition: 'wounded' },
-  mighty: { description: '병력이 절반 이상인 적에게 물리 전법 피해 +15%.', attack: 15, condition: 'healthyTargetArt' },
+  mighty: { description: '병력이 절반 이상인 적에게 물리 공격 피해 +15%.', attack: 15, condition: 'healthyTargetPhysical' },
   surrounded: { description: '인접 적 하나당 피해 +5%. 최대 +15%.', flag: 'surrounded' },
   brave: { description: '인접 적이 둘 이상이면 받는 피해 15% 감소. 저지 지속 1차례 감소.', flag: 'brave' },
   momentum: { description: '이동한 칸마다 물리 피해 +4%. 최대 +16%.', flag: 'momentum' },
@@ -57,10 +62,10 @@ export const passiveRules: Record<string, Passive> = {
   terrain: { description: '숲·산지 이동 비용 -1. 최소 1.', flag: 'terrain' },
   rescue: { description: '병력 절반 이하인 아군과 인접하면 피해 +15%.', attack: 15, condition: 'woundedAlly' },
   nightRaid: { description: '전투 첫 공격 또는 물가에서 시작한 공격 피해 +15%. 중첩 불가.', attack: 15, condition: 'firstOrWater' },
-  force: { description: '무력이 자신보다 낮은 적에게 일반 공격·반격 피해 +15%.', attack: 15, condition: 'force' },
+  force: { description: '무력이 자신보다 낮은 적에게 물리 공격 피해 +15%.', attack: 15, condition: 'force' },
   firstDay: { description: '그날 아군 최초의 직접 공격 피해 +15%.', attack: 15, condition: 'firstDay' },
   alone: { description: '인접 아군 없이 공격하면 피해 +15%.', attack: 15, condition: 'alone' },
-  hybrid: { description: '물리·군략 전법을 번갈아 사용하면 피해 +15%.', flag: 'hybrid' },
+  hybrid: { description: '물리·군략 공격을 번갈아 하면 피해 +15%.', flag: 'hybrid' },
   movingShot: { description: '2칸 이상 이동한 차례의 사격 피해 +15%.', attack: 15, condition: 'movingShot' },
   stillShot: { description: '이동하지 않은 차례의 사격 피해 +15%.', attack: 15, condition: 'stillShot' },
   farShot: { description: '거리 2칸 이상인 적에게 사격 피해 +15%.', attack: 15, condition: 'farShot' },
@@ -68,14 +73,14 @@ export const passiveRules: Record<string, Passive> = {
   close: { description: '인접 적에게 피해 +15%, 인접 적에게 받는 피해 10% 감소.', attack: 15, guard: 10, condition: 'close' },
   firstGuard: { description: '하루에 처음 받는 직접 공격 피해 20% 감소.', flag: 'firstGuard' },
   ambush: { description: '숲·산지·관문에서 시작한 공격 피해 +15%.', attack: 15, condition: 'terrain' },
-  cautious: { description: '인접 아군이 둘 이상이면 받는 전법 피해 15% 감소.', guard: 15, condition: 'cautious' },
+  cautious: { description: '인접 아군이 둘 이상이면 받는 군략 피해 15% 감소.', guard: 15, condition: 'cautious' },
   cunning: { description: '약화 상태의 적에게 군략 피해 +15%.', attack: 15, condition: 'debuffedStrategy' },
   varied: { description: '직전과 다른 전법을 사용하면 피해·회복·강화 효과 +10%.', flag: 'varied' },
-  patience: { description: '대기하면 다음 공격 전법 피해 +20%. 중첩 불가.', flag: 'patience' },
+  patience: { description: '대기하면 다음 물리·군략 공격 피해 +20%. 중첩 불가.', flag: 'patience' },
   fire: { description: '화공 및 자신이 남긴 화재 피해 +15%.', flag: 'fire' },
   burning: { description: '불붙은 칸이나 그 인접 칸의 적에게 피해 +15%.', attack: 15, condition: 'burning' },
   debuff: { description: '자신이 부여하는 공격·방어 감소 효과 +20%.', flag: 'debuff' },
-  multi: { description: '2부대 이상을 맞히는 전법 피해 +10%.', flag: 'multi' },
+  multi: { description: '2부대 이상을 맞히는 물리·군략 피해 +10%.', flag: 'multi' },
   pierce: { description: '대상의 방어력 10% 무시.', flag: 'pierce' },
   cruel: { description: '병력 절반 이하인 적에게 부여하는 약화 효과 +20%.', flag: 'cruel' },
   mark: { description: '공격한 적에게 표식. 다른 아군의 다음 공격 피해 +15%.', flag: 'mark' },
@@ -90,7 +95,7 @@ export const passiveRules: Record<string, Passive> = {
   fireTarget: { description: '불붙은 칸의 적에게 피해 +15%.', attack: 15, condition: 'fireTarget' },
   deathGuard: { description: '인접 아군이 전사하면 방어력 +15%. 중첩 불가.', flag: 'deathGuard' },
   camp: { description: '병영에서 받는 피해 15% 감소.', guard: 15, condition: 'camp' },
-  attackAura: { description: '자신과 인접 아군의 일반 공격 피해 +8%. 중첩 불가.', flag: 'attackAura' },
+  attackAura: { description: '자신과 인접 아군의 물리 공격 피해 +8%. 중첩 불가.', flag: 'attackAura' },
   debuffed: { description: '약화 상태인 적에게 피해 +15%.', attack: 15, condition: 'debuffed' },
   grouped: { description: '인접 아군이 둘 이상이면 피해 +15%.', attack: 15, condition: 'grouped' },
   full: { description: '병력이 최대일 때 피해 +15%.', attack: 15, condition: 'full' },
@@ -127,7 +132,7 @@ export const passiveRules: Record<string, Passive> = {
   moraleGuard: { description: '인접 아군의 사기 손실 30% 감소.', flag: 'moraleGuard' },
   guardFormation: { description: '인접 방패병·창병이 있으면 받는 피해 10% 감소.', guard: 10, condition: 'formation' },
   home: { description: '전투 시작 위치에서 1칸 이내면 받는 피해 15% 감소.', guard: 15, condition: 'home' },
-  fortified: { description: '이동하지 않았으면 받는 전법·원거리 피해 15% 감소.', guard: 15, condition: 'fortified' },
+  fortified: { description: '이동하지 않았으면 받는 군략·원거리 피해 15% 감소.', guard: 15, condition: 'fortified' },
   slowed: { description: '이동력이 감소했거나 저지된 적에게 피해 +15%.', attack: 15, condition: 'slowed' },
   defenseAura: { description: '방어 강화 상태인 인접 아군의 피해 5% 감소.', flag: 'defenseAura' },
   bigger: { description: '자신보다 병력이 많은 적에게 피해 +15%.', attack: 15, condition: 'bigger' },
@@ -183,14 +188,14 @@ const templates: Record<string, Omit<SevenArt, 'name'>> = {
 }
 
 export const subTraits: Record<string, Passive & { name: string }> = {
-  assault: { name: '맹공', description: '일반 공격 피해 +10%.' },
-  martial: { name: '무예', description: '물리 전법 피해 +10%.' },
-  strategist: { name: '책사', description: '군략 전법 피해 +10%.' },
+  assault: { name: '맹공', description: '물리 공격 피해 +10%.' },
+  martial: { name: '무예', description: '물리 공격 피해 +10%.' },
+  strategist: { name: '책사', description: '군략 공격 피해 +10%.' },
   pursuit: { name: '추격', description: '병력 절반 이하인 적에게 피해 +15%.' },
   armorPierce: { name: '파갑', description: '대상의 방어력 10% 무시.' },
-  cooperate: { name: '협격', description: '대상과 인접한 다른 아군이 있으면 자신의 일반 공격 피해 +15%.' },
-  iron: { name: '철벽', description: '받는 일반 공격 피해 10% 감소.' },
-  insight: { name: '간파', description: '받는 전법 피해 10% 감소.' },
+  cooperate: { name: '협격', description: '대상과 인접한 다른 아군이 있으면 자신의 물리 공격 피해 +15%.' },
+  iron: { name: '철벽', description: '받는 물리 공격 피해 10% 감소.' },
+  insight: { name: '간파', description: '받는 군략 피해 10% 감소.' },
   grit: { name: '불굴', description: '병력 30% 이하에서 받는 피해 15% 감소.' },
   calm: { name: '침착', description: '저지 지속 1차례 감소.' },
   fireproof: { name: '내화', description: '받는 화공·화재 피해 25% 감소.' },
@@ -203,14 +208,12 @@ export const subTraits: Record<string, Passive & { name: string }> = {
   prepare: { name: '정비', description: '대기 시 다음 차례까지 받는 피해 10% 감소.' },
 }
 export const subArts: Record<string, SevenArt> = {
-  strike: { ...templates.quick, name: '강타' },
+  strike: { ...templates.quick, name: '강격', power: 110 },
   push: { ...templates.push, name: '밀치기' },
   fire: { ...templates.fire, name: '열화', power: 100 },
   rock: { ...templates.strategyArea, name: '낙석', power: 55, terrainBonus: true },
   water: { ...templates.strategy, name: '격류', power: 110, requirement: 'water', push: true },
-  disrupt: { ...templates.slow, name: '교란' },
-  deceive: { ...templates.debuff, name: '허보', effects: { defense: -15 } },
-  ambush: { ...templates.strategy, name: '매복', power: 100, requirement: 'forest', effects: { attack: -15 } },
+  disrupt: { name: '교란', cooldown: 2, range: 2, target: 'enemy', effects: { confusion: 1 } },
   heal: { ...templates.heal, name: '치료', heal: 8, cleanse: false },
   calm: { ...templates.cleanse, name: '진정', effects: undefined },
   inspire: { ...templates.morale, name: '고무' },
@@ -222,12 +225,12 @@ export const subArts: Record<string, SevenArt> = {
   shieldPush: { ...templates.push, name: '방패 밀치기', troop: 'shield' },
   sweep: { ...templates.sweep, name: '횡격', power: 55, troop: 'spear' },
   spearWall: { ...templates.defend, name: '창벽', range: 0, troop: 'spear', effects: { guard: 15, counter: 20 } },
-  thrust: { ...templates.thrust, name: '찌르기', power: 95, troop: 'spear' },
+  thrust: { ...templates.thrust, name: '연격', power: 55, hits: 2, troop: 'spear' },
   charge: { ...templates.charge, name: '돌격', cooldown: 1, power: 95, troop: 'cavalry' },
   breakthrough: { ...templates.through, name: '돌파', power: 55, troop: 'cavalry' },
   hitRun: { ...templates.quick, name: '기동타격', cooldown: 2, power: 115, movement: 'retreat', troop: 'cavalry' },
   longShot: { ...templates.longShot, name: '원사', cooldown: 1, power: 95, pierce: undefined, troop: 'crossbow' },
-  volley: { ...templates.volley, name: '난사', power: 55, troop: 'crossbow' },
+  volley: { ...templates.volley, name: '난사', power: 55, maxTargets: 7, troop: 'crossbow' },
   suppress: { ...templates.shoot, name: '제압사격', cooldown: 2, power: 95, effects: { move: -1 }, troop: 'crossbow' },
 }
 
@@ -427,6 +430,52 @@ tune('진랑', { movement: 'retreat', power: 125 }); tune('호준', { selfMorale
 
 export const signatureId = (name: string) => 'signature:' + name
 export function sevenRoleFor(name: string): Role { return sevenClasses[sevenOfficers[name].troop].role }
+export const emptySlots = (): SevenLoadout => ({ traits: [null,null], arts: [null,null] })
+
+// The original personal abilities stay available for archived battles and isolated trials.
+const fixed: Record<string, [string, string]> = {
+  정원지: ['order','strike'], 등무: ['calm','defend'], 고승: ['prepare','encourage'],
+  조인: ['iron','shieldWall'], 우금: ['order','defend'], 하후연: ['','longShot'],
+  서황: ['martial','sweep'], 장합: ['haste','hitRun'], 만총: ['aide','escort'],
+  주태: ['grit','shieldPush'], 능통: ['assault','thrust'], 정봉: ['pursuit','suppress'],
+  서성: ['insight','shieldWall'], 장임: ['martial','volley'], 노숙: ['medicine','heal'],
+  서서: ['strategist','disrupt'], 조창: ['assault','charge'], 순유: ['strategist','rock'],
+  정욱: ['strategist','fire'], 법정: ['insight','disrupt'], 초선: ['aide','inspire'],
+  이전: ['aide','encourage'], 유엽: ['strategist','fire'], 악진: ['pursuit','strike'],
+  문빙: ['calm','push'], 조홍: ['grit','defend'], 한당: ['order','longShot'],
+  장익: ['prepare','push'], 엄안: ['grit','defend'], 조비: ['order','encourage'],
+  순욱: ['','heal'], 육손: ['','fire'], 가후: ['','rock'], 방통: ['','rock'],
+  장료: ['','breakthrough'], 강유: ['','hitRun'], 황충: ['','volley'], 태사자: ['','suppress'],
+}
+export function baseSkills(name: string) {
+  const grade = gradeOf(name)
+  const officer = sevenOfficers[name]
+  const [trait,art] = fixed[name] ?? ({
+    shield: ['iron','shieldPush'], spear: ['assault','thrust'],
+    cavalry: ['haste','charge'], crossbow: ['martial','longShot'],
+  } as const)[officer.troop]
+  const traitId = grade === 'B' || grade === 'C' ? trait : null
+  const artId = grade === 'S' ? null : art
+  return { grade, traitId, artId, trait: traitId ? subTraits[traitId] : {
+    name: officer.trait.name, description: passiveRules[officer.trait.rule].description,
+  }, art: artId ? subArts[artId] : officer.art }
+}
+export function hasTrait(name: string, state: SevenState, id: string) {
+  return state.loadout.traits.includes(id) || !!state.ranked && baseSkills(name).traitId === id
+}
+export function enemySlots(name: string, stage: number) {
+  const slots = emptySlots()
+  const base = baseSkills(name)
+  const choices = defaultSevenLoadout(name)
+  for (const kind of ['traits','arts'] as const) {
+    const first = kind === 'traits' ? base.traitId : base.artId
+    const fallback = kind === 'traits' ? ['insight','grit'] : ['strike','defend']
+    const ids = [...new Set([...choices[kind], ...fallback])].filter(id => id !== first)
+    if (stage >= 11) slots[kind][0] = ids[0]
+    if (stage >= 31) slots[kind][1] = ids[1]
+  }
+  return slots
+}
 export function defaultSevenLoadout(name: string): SevenLoadout {
   const troop = sevenOfficers[name].troop
   const signature = sevenOfficers[name].art
@@ -453,15 +502,17 @@ export function makeSevenState(name: string, value?: SevenLoadout): SevenState {
     begunRound: 0, healed: 0, survived: false, moved: 0, daily: {}, pinImmuneUntil: -1 }
 }
 export function sevenArts(name: string, state: SevenState): { id: string; art: SevenArt }[] {
-  return [{ id: signatureId(name), art: sevenOfficers[name].art }, ...state.loadout.arts.flatMap(id => id ? [{ id, art: subArts[id] }] : [])]
+  const base = state.ranked ? baseSkills(name) : undefined
+  return [{ id: base?.artId ?? signatureId(name), art: base?.art ?? sevenOfficers[name].art }, ...state.loadout.arts.flatMap(id => id ? [{ id, art: subArts[id] }] : [])]
 }
 export function sevenArtDescription(art: SevenArt) {
   const text: string[] = []
   if (art.power) text.push(`${art.school === 'strategy' ? '군략' : '물리'} ${art.power}%${art.hits ? ` ×${art.hits}` : ''}`)
+  if (!art.shape && art.movement !== 'through') text.push(`범위 ${(art.radius ?? 0) + 1}hex`)
   if (art.maxTargets && art.maxTargets > 1) text.push(`최대 ${art.maxTargets}부대`)
   if (art.heal) text.push(`출전 병력 ${art.heal}% 회복 · 누적 상한 20%`)
-  const labels: Record<SevenEffectKind, string> = { attack: '공격', defense: '방어', guard: '피해 감소', move: '이동', pin: '저지', immune: '저지 면역', counter: '반격', noCounter: '반격 봉쇄', mark: '아군 후속 피해', link: '연결 피해', protect: '피해 대신 부담' }
-  for (const [key, value] of Object.entries(art.effects ?? {})) text.push(`${labels[key as SevenEffectKind]} ${value > 0 ? '+' : ''}${value}${key === 'move' ? '칸' : ['pin', 'immune', 'noCounter'].includes(key) ? '' : '%'}`)
+  const labels: Record<SevenEffectKind, string> = { attack: '공격', defense: '방어', guard: '피해 감소', move: '이동', pin: '저지', immune: '저지 면역', counter: '반격', confusion: '혼란', noCounter: '반격 봉쇄', mark: '아군 후속 피해', link: '연결 피해', protect: '피해 대신 부담' }
+  for (const [key, value] of Object.entries(art.effects ?? {})) text.push(key === 'confusion' ? '[혼란] 지력 차에 따라 10~90% · 다음 행동 2회 불가 · 반격 불가 · 방어력 -10%' : `${labels[key as SevenEffectKind]} ${value > 0 ? '+' : ''}${value}${key === 'move' ? '칸' : ['pin', 'immune', 'noCounter'].includes(key) ? '' : '%'}`)
   if (art.morale) text.push(`대상 사기 ${art.morale > 0 ? '+' : ''}${art.morale}`)
   if (art.selfMorale) text.push(`자신·인접 아군 사기 +${art.selfMorale}`)
   if (art.selfCleanse) text.push('자신의 약화·저지 해제')
@@ -479,5 +530,8 @@ export function sevenArtDescription(art: SevenArt) {
   if (art.trap) text.push('빈칸 함정 · 진입 시 저지 · 시전자당 1개')
   if (art.extinguish) text.push('주변 소화')
   if (art.selfEffects) text.push('자신에게 ' + Object.entries(art.selfEffects).map(([key, v]) => `${labels[key as SevenEffectKind]} ${v! > 0 ? '+' : ''}${v}%`).join(', '))
-  return `쿨타임 ${art.cooldown}턴 · 사거리 ${art.range}칸 · ${text.join(' · ')}${art.effects || art.selfEffects ? ' · 효과는 대상 다음 행동 종료까지' : ''}`
+  const durations = new Set([art.effects, art.selfEffects].flatMap(group =>
+    Object.entries(group ?? {}).map(([kind, value]) => sevenEffectDuration(kind as SevenEffectKind, value!))))
+  if (durations.size) text.push(durations.size > 1 ? '강화 1턴 · 상태이상 2턴' : durations.has(2) ? '기본 지속 2턴' : '지속 1턴')
+  return `쿨타임 ${art.cooldown}턴 · 사거리 ${art.range}칸 · ${text.join(' · ')}`
 }

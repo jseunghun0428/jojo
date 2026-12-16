@@ -7,9 +7,7 @@ export const studies = {
   capacity: study('군수', '군제 개혁', '모든 장수 배치 상한 +100명', 40, 50, 5),
   levy: study('군수', '징병 제도', '병력 모집 비용 -5%', 6),
   medic: study('군수', '의무대', '승리 시 손실 병력의 5% 예비 복귀', 6),
-  attack: study('전군', '전군 무예', '주는 피해 +3%', 10, 100, 30),
-  defense: study('전군', '전군 방비', '받는 피해 -2%', 10, 100, 30),
-  morale: study('전군', '군기 확립', '시작 사기 +3', 5),
+  morale: study('군수', '군기 확립', '시작 사기 +3', 5),
   shieldAttack: offense('방패병', '방패병 무예'),
   shieldDefense: defense('방패병', '철갑 단련'),
   counter: study('방패병', '반격 태세', '반격 피해 +10%'),
@@ -22,19 +20,27 @@ export const studies = {
   crossbowAttack: offense('노병', '강노 제작'),
   crossbowDefense: defense('노병', '경갑 강화'),
   still: study('노병', '정밀 사격', '이동하지 않았을 때 피해 +6%'),
-  physical: study('전법', '무예 연구', '물리 전법 피해 +5%'),
-  strategy: study('전법', '병법 연구', '지력 전법 피해 +5%'),
-  area: study('전법', '광역 전술', '다수 대상 전법 피해 +5%'),
-  weakness: study('전법', '약점 공략', '약화된 적에게 전법 피해 +5%'),
-  healing: study('전법', '구호 연구', '회복 전법 효과 +5%'),
-  // Keep the former morale study key for existing campaigns.
-  spirit: study('전법', '전법 방비', '받는 전법 피해 -3%'),
 }
 export type Study = keyof typeof studies
 export type Research = Partial<Record<Study, number>>
 export const studyIds = Object.keys(studies) as Study[]
 export function studyCost(id: Study, level: number) {
   return studies[id].base + studies[id].step * level
+}
+// Refund paid campaign levels only. Battle copies also need their retired keys removed.
+export function removeRetiredStudies(research?: Research) {
+  if (!research) return 0
+  const legacy: Record<string, number | undefined> = research
+  let refund = 0
+  for (const id of ['attack', 'defense', 'physical', 'strategy', 'area', 'weakness', 'healing', 'spirit']) {
+    const level = legacy[id] ?? 0
+    const army = id === 'attack' || id === 'defense'
+    if (Number.isInteger(level) && level > 0 && level <= (army ? 10 : 5)) {
+      for (let i = 0; i < level; i++) refund += (army ? 100 : 80) + 30 * i
+    }
+    delete legacy[id]
+  }
+  return refund
 }
 export const recruitCounts = [100, 500, 1000, 2000, 5000]
 export const recruitCost = (count: number, level = 0) => Math.ceil(count * (20 - level) / 400)

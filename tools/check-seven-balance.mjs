@@ -19,12 +19,12 @@ const teams={
   군략:'곽가 주유 제갈량 사마의', 회복:'유비 노숙 순욱 조인', 혼합:'조조 관우 장료 하후연',
 }
 const plans={
-  없음:[], 병력:['capacity'], 절반:['capacity','capacity','attack','defense','physical','morale'],
-  균형:['capacity','capacity','defense','physical','capacity','attack','spirit','morale'],
-  공격:['attack','physical','capacity','strategy','capacity','morale','area'],
-  방어:['defense','spirit','capacity','shieldDefense','capacity','crossbowDefense','medic'],
+  없음:[], 병력:['capacity'], 절반:['capacity','capacity','shieldAttack','shieldDefense','morale'],
+  균형:['capacity','capacity','shieldDefense','capacity','crossbowAttack','morale'],
+  공격:['shieldAttack','crossbowAttack','capacity','capacity','morale'],
+  방어:['capacity','shieldDefense','capacity','crossbowDefense','medic'],
   특화:['crossbowAttack','still','capacity','crossbowDefense','capacity','spearAttack','pierce'],
-  군수:['levy','medic','capacity','capacity','capacity','healing','defense'],
+  군수:['levy','medic','capacity','capacity','capacity','morale'],
 }
 const presets={
   공격:{traits:['martial','strategist'],arts:['strike','fire']},

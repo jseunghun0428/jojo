@@ -15,7 +15,7 @@ import type { BattleElement, WarArtId } from './war-arts.ts'
 import { cellCenter, gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
 import type { Grid } from './grid.ts'
 import { beginSevenTurn, finishSevenTurn, sevenAfterAttack, sevenAIPlan, sevenDamage, sevenEffect, sevenHit, sevenMovement, sevenPhysicalStats, sevenTravelCost, useSevenArt, walkSeven } from './seven-combat.ts'
-import { sevenClasses, sevenOfficers } from './seven-abilities.ts'
+import { baseSkills, hasTrait, sevenClasses, sevenOfficers } from './seven-abilities.ts'
 import type { SevenState } from './seven-abilities.ts'
 
 export { gridDistance as distance, validCell } from './grid.ts'
@@ -222,6 +222,15 @@ export function reachable(battle: Battle, unit: Unit, limit: number) {
   const others = battle.units.filter((other) => other !== unit && other.currentHP > 0)
   const occupied = new Set(others.map(key))
   const blocked = new Set(others.filter((other) => other.side !== unit.side).map(key))
+  // Enemy zones stop movement on entry. A unit starting inside may withdraw.
+  const controlled = new Set<string>()
+  if (unit.seven) {
+    for (const enemy of others) {
+      if (enemy.side !== unit.side) {
+        for (const point of neighbors(enemy, battle.grid)) controlled.add(key(point))
+      }
+    }
+  }
   const pending = [start]
   while (pending.length) {
     pending.sort((a, b) => b.cost - a.cost)
@@ -234,7 +243,7 @@ export function reachable(battle: Battle, unit: Unit, limit: number) {
       if (cost > limit || cost >= (cells.get(key(point))?.cost ?? Infinity)) continue
       const next = { ...point, cost, from: key(cell), occupied: occupied.has(key(point)) }
       cells.set(key(point), next)
-      pending.push(next)
+      if (!controlled.has(key(point))) pending.push(next)
     }
   }
   return [...cells.values()]
@@ -301,7 +310,7 @@ export const hasTactics = (unit: Unit) => unit.jo?.hasTactics ?? roles[unit.role
 
 export function canAttack(attacker: Unit, target: Unit, fire = false, grid?: Grid) {
   if (attacker.seven && fire) return false
-  if (attacker.confusedUntil !== undefined) return false
+  if (attacker.confusedUntil !== undefined || attacker.seven && sevenEffect(attacker, 'confusion')) return false
   if (attacker.currentHP <= 0 || target.currentHP <= 0 || attacker.side === target.side || attacker.done) return false
   if (fire && (!hasTactics(attacker) || attacker.currentMP < TACTIC_ENERGY_COST)) return false
   return withinRange(attacker, target, fire, grid)
@@ -402,7 +411,7 @@ function hitRate(ratio: number) {
 }
 
 function canCounter(defender: Unit, attacker: Unit, grid?: Grid) {
-  if (defender.seven && sevenEffect(defender, 'noCounter')) return false
+  if (defender.seven && (sevenEffect(defender, 'noCounter') || sevenEffect(defender, 'confusion'))) return false
   return defender.confusedUntil === undefined && defender.currentHP > 0 && attacker.currentHP > 0 && withinRange(defender, attacker, false, grid)
 }
 
@@ -419,7 +428,7 @@ export function forecastAttack(battle: Battle, attacker: Unit, target: Unit, kin
 function rawAttack(battle: Battle, attacker: Unit, target: Unit, kind: BattleImpact['kind'] = 'attack', artPercent?: number, record=false) {
   if (attacker.seven && target.seven) return {
     hit: 100,
-    damage: sevenDamage(battle, attacker, target, { record, normal: kind === 'attack' && artPercent === undefined, counter: kind === 'counter', power: artPercent ?? 100 }),
+    damage: sevenDamage(battle, attacker, target, { record, counter: kind === 'counter', power: artPercent ?? 100 }),
     counter: kind === 'attack' && canCounter(target, attacker, battle.grid),
   }
   const [, intelligence] = battleAttributes(attacker)
@@ -867,7 +876,7 @@ function automatedTurn(battle: Battle, units: Unit[], roll: () => number) {
       }
       const action = choice?.path.length ? sevenAIPlan(battle, unit) : choice
       const target = opponents.find(t => t.id === action?.target)
-      if (action?.id && action.aim) useSevenArt(battle, unit, action.id, action.aim)
+      if (action?.id && action.aim) useSevenArt(battle, unit, action.id, action.aim, roll)
       else if (target && canAttack(unit, target, false, battle.grid)) strike(battle, unit, target, false, roll)
       updateResult(battle)
       if (battle.result) return
@@ -906,9 +915,9 @@ function expireStatus(units: Unit[], round: number) {
 function burnUnit(battle: Battle, unit: Unit) {
   let damage = Math.max(1, Math.floor(unit.hp / 20))
   if (unit.seven) {
-    if (unit.seven.loadout.traits.includes('fireproof')) damage = Math.floor(damage * .75)
+    if (hasTrait(unit.name, unit.seven, 'fireproof')) damage = Math.floor(damage * .75)
     const source = battle.units.find(u => u.id === battle.burning?.find(p => key(p) === key(unit))?.source)
-    if (source?.seven && sevenOfficers[source.name].trait.rule === 'fire') damage = Math.floor(damage * 1.15)
+    if (source?.seven && !(source.seven.ranked && baseSkills(source.name).traitId) && sevenOfficers[source.name].trait.rule === 'fire') damage = Math.floor(damage * 1.15)
     sevenHit(battle, source, unit, damage, true, 'fire')
   } else damageUnit(unit, damage)
   note(battle, `${unit.name} · 화재로 ${damage} 피해`)
@@ -962,7 +971,7 @@ function initiativeOrder(battle: Battle) {
   return battle.units.filter(({ currentHP, done }) => currentHP > 0 && !done).map((unit) => {
     const leadership = battleAttributes(unit)[2]
     const troop = unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
-    const bonus = unit.seven ? sevenClasses[sevenOfficers[unit.name].troop].initiative + (unit.seven.loadout.traits.includes('haste') ? 8 : 0)
+    const bonus = unit.seven ? sevenClasses[sevenOfficers[unit.name].troop].initiative + (hasTrait(unit.name, unit.seven, 'haste') ? 8 : 0)
       : troop === 'cavalry' ? 20 : troop === 'infantry' ? 10 : 0
     return { id: unit.id, leadership, score: leadership + bonus }
   }).sort((a, b) => b.score - a.score || b.leadership - a.leadership).map(({ id }) => id)
@@ -992,7 +1001,13 @@ function beginInitiativeTurn(battle: Battle) {
       burnUnit(battle, unit)
       updateResult(battle)
     }
-    if (unit && unit.currentHP > 0) return
+    if (unit && unit.currentHP > 0) {
+      if (!unit.seven || !sevenEffect(unit, 'confusion') || battle.result) return
+      note(battle, `${unit.name} · 혼란으로 행동 불가`)
+      unit.done = true
+      finishSevenTurn(battle, unit)
+      expireStatus([unit], battle.round)
+    }
     queue.index++
   }
 }
@@ -1112,7 +1127,7 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
       break
     }
     case 'sevenArt': {
-      if (!unit.seven || !useSevenArt(battle, unit, action.art, action.target)) return unchanged
+      if (!unit.seven || !useSevenArt(battle, unit, action.art, action.target, roll)) return unchanged
       updateResult(battle)
       break
     }

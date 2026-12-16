@@ -1,4 +1,4 @@
-import { BASE_MORALE, sevenOfficers } from './seven-abilities.ts'
+import { BASE_MORALE, emptySlots, enemySlots, sevenOfficers } from './seven-abilities.ts'
 import type { Research } from './research.ts'
 import type { CampaignData } from './jo-game.ts'
 import type { Stage } from './data.ts'
@@ -138,16 +138,12 @@ export function assignmentLimit(state: Campaign, id: string) {
 export function enemyResearchFor(stage: Stage): Research {
   if (stage.number < 5) return {}
   const level = stage.tier
-  const research: Research = level ? { attack: level, defense: level } : {}
-  const leader = sevenOfficers[stage.expedition?.chief ?? stage.enemies[0]?.name]
+  const research: Research = {}
+  const leaderName = stage.expedition?.chief ?? stage.enemies[0]?.name
+  const leader = sevenOfficers[leaderName]
   if (!leader) return research
   const specialty = { shield: 'counter', spear: 'pierce', cavalry: 'charge', crossbow: 'still' } as const
   research[specialty[leader.troop]] = level + 1
-  if (level) {
-    const art = leader.art
-    const focus = art.heal ? 'healing' : art.power ? (art.school ?? 'physical') : 'spirit'
-    research[focus] = level
-  }
   return research
 }
 
@@ -177,6 +173,7 @@ export function prepareExpedition(battle: Battle, stage: Stage, state: Campaign)
       : Math.floor(distributed / enemyCount) + Number(enemyIndex++ < distributed % enemyCount)
         + (unit.name === chief ? chiefExtra : 0)
     unit.hp = unit.currentHP = Math.min(OFFICER_TROOPS, max)
-    prepareSevenUnit(unit, ally ? state.abilityLoadouts?.[unit.id] : undefined)
+    prepareSevenUnit(unit, ally ? state.abilityLoadouts?.[unit.id] ?? emptySlots() : enemySlots(unit.name, stage.number))
+    unit.seven!.ranked = true
   }
 }
