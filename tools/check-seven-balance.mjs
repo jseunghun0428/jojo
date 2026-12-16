@@ -16,7 +16,7 @@ const reduce=(state,action)=>campaignReducer(state,action,expeditionCampaign)
 const teams={
   추천:'조조 관우 하후연 곽가', 균형:'조인 관우 장료 곽가', 방패:'조조 우금 조인 곽가',
   창:'관우 장비 서황 위연', 기병:'조운 마초 장료 하후돈', 노병:'조인 하후연 곽가 순욱',
-  군략:'곽가 주유 제갈량 사마의', 회복:'유비 노숙 순욱 조인', 혼합:'조조 관우 장료 하후연',
+  책략:'곽가 주유 제갈량 사마의', 회복:'유비 노숙 순욱 조인', 혼합:'조조 관우 장료 하후연',
 }
 const plans={
   없음:[], 병력:['capacity'], 절반:['capacity','capacity','shieldAttack','shieldDefense','morale'],

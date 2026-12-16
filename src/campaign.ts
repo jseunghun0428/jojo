@@ -503,6 +503,9 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
                 && existing.cooldowns && existing.daily && Number.isInteger(existing.turn) && existing.turn >= 0) {
                 unit.seven = { ...makeSevenState(unit.name, existing.loadout), ...existing }
               }
+              unit.seven!.ranked = true
+              const fixedArt = baseSkills(unit.name).artId
+              unit.seven!.loadout.arts = unit.seven!.loadout.arts.map(id => id === fixedArt ? null : id) as SevenLoadout['arts']
             }
             resumeInitiativeBattle(save.battle)
             const active = save.battle.units.find(unit => unit.id === save.battle!.initiative?.order[save.battle!.initiative.index])

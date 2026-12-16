@@ -10,7 +10,7 @@ function OfficerResult({unit}: {unit: Unit}) {
   return <details>
     <summary>{unit.name} · {sevenClasses[sevenOfficers[unit.name].troop].name}　{unit.hp} → {unit.currentHP}명 · 피해 {s.dealt}</summary>
     <p>받은 피해 {s.received} (분담 {s.shared}) · 회복 {s.healed} · 격파 {s.kills} · 최종 사기 {unit.morale}</p>
-    <p>일반 {s.normal} · 물리 전법 {s.physical} · 군략 전법 {s.strategy} · 반격 {s.counter} · 화재 {s.fire} · 함정 {s.trap}</p>
+    <p>일반 {s.normal} · 물리 전법 {s.physical} · 책략 전법 {s.strategy} · 반격 {s.counter} · 화재 {s.fire} · 함정 {s.trap}</p>
     <p>일반 공격 {s.attacks}회 · 전법 {total(s.arts)}회　{counts(s.arts)}</p>
     <p>조건부 특기 {total(s.traits)}회　{counts(s.traits)}</p>
   </details>

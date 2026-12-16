@@ -4,7 +4,7 @@ import { campaignReducer, createCampaign, draftCost, loadCampaign, saveCampaign 
 import { officers, officerById } from '../src/data.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
 import { baseSkills, emptySlots, hasTrait, sevenArts, sevenOfficers, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
-import { gradeOf, openingIds, termsFor } from '../src/seven-ranks.ts'
+import { grades, gradeOf, openingIds, termsFor } from '../src/seven-ranks.ts'
 import { available } from '../src/training.ts'
 
 const act = (s,a) => campaignReducer(s,a,expeditionCampaign)
@@ -13,9 +13,9 @@ const camp = {...start,phase:'camp',gold:1000}
 test('grade pricing and opening candidates are expedition-only',()=>{
   assert.equal(openingIds.length,12)
   assert.equal(draftCost(start.roster,true),10)
-  assert.deepEqual(start.roster.map(id=>officerById[id].name),['조조','조인','하후연','우금'])
+  assert.deepEqual(start.roster.map(id=>officerById[id].name),['조조','우금','하후연','이전'])
   assert.equal(act(start,{type:'draft',id:'ha'}),start)
-  assert.deepEqual(['S','A','B','C'].map(g=>officers.filter(o=>gradeOf(o.name)===g).length),[10,16,16,10])
+  assert.deepEqual(['S','A','B','C'].map(g=>officers.filter(o=>gradeOf(o.name)===g).length),[12,21,14,5])
   for(const {id,name} of officers){
     if(start.roster.includes(id)) continue
     const price=termsFor(name).price
@@ -25,11 +25,24 @@ test('grade pricing and opening candidates are expedition-only',()=>{
     assert.equal(act({...offer,gold:price},buy).gold,0)
   }
 })
-test('every base skill matches rank and class, enemy extras unlock at 11 and 31',()=>{
+test('등급 명단은 전체 장수를 한 번씩 포함하며 등급과 고유 능력은 독립적이다',()=>{
+  const names=Object.values(grades).flatMap(g=>g.names.split(' '))
+  assert.deepEqual(names.sort(),Object.keys(sevenOfficers).sort())
+  for(const [name,grade,trait,art] of [
+    ['장합','A','속공','돌파'],['장료','S','위진소요','돌파'],['조인','A','철벽','방패진'],
+
+  ]){
+    const b=baseSkills(name)
+    assert.deepEqual([gradeOf(name),b.trait.name,b.art.name],[grade,trait,art])
+  }
+})
+test('each officer has valid fixed skills for their class, enemy extras unlock at 11 and 31',()=>{
   for(const name of Object.keys(sevenOfficers)){
     const b=baseSkills(name)
-    assert.equal(!!b.traitId,['B','C'].includes(b.grade))
-    assert.equal(!!b.artId,b.grade!=='S')
+    assert.equal(b.trait.name,(b.traitId ? subTraits[b.traitId] : sevenOfficers[name].trait).name)
+    assert.ok(Object.hasOwn(subArts,b.artId),name)
+    assert.equal(b.art,subArts[b.artId])
+    assert.equal(sevenArts(name,{ranked:true,loadout:emptySlots()})[0].id,b.artId)
     assert.ok(b.trait.name && b.art.name && (!b.art.troop || b.art.troop===sevenOfficers[name].troop),name)
   }
   for(let n=1;n<=50;n++){
@@ -74,13 +87,14 @@ test('draw costs, ownership, equipped copies, release and locked base slots',()=
   assert.equal(act(c,{type:'abilityLoadout',id:'jin',loadout:{...emptySlots(),arts:['longShot',null]}}),c)
   const d=act(camp,{...draw,rolls:Array(5).fill(roll(subTraits,'iron'))})
   assert.equal(d.gold,750)
-  assert.equal(act(d,equip('baek','iron')),d)
+  const owner={...d,roster:[...d.roster,'baek']}
+  assert.equal(act(owner,equip('baek','iron')),owner)
 })
 test('old explicitly equipped skills credited once including a duplicate of a new base',()=>{
   let raw
   globalThis.localStorage={getItem:()=>raw,setItem:(_,s)=>{raw=s}}
   try{
-    saveCampaign({...camp,stock:undefined,abilityLoadouts:{baek:{traits:['iron','aide'],arts:['shieldWall',null]}}},'expedition')
+    saveCampaign({...camp,roster:['yeon','baek','jin','yul'],lineup:['yeon','baek','jin','yul'],stock:undefined,abilityLoadouts:{baek:{traits:['iron','aide'],arts:['shieldWall',null]}}},'expedition')
     const s=loadCampaign('expedition')
     assert.equal(available(s,'traits','iron'),1)
     assert.equal(available(s,'traits','aide'),0)
@@ -118,4 +132,17 @@ test('제외 전법은 뽑기에서 빠지고 저장한 보유분만 한 번 보
       assert.equal(loadCampaign('expedition').gold,loaded.gold)
     }
   }finally{delete globalThis.localStorage}
+})
+
+test('연격은 전 병종 공용이고 가사는 기병 전용이다',()=>{
+  for(const id of ['shieldPush','hitRun','suppress','push']) assert.equal(subArts[id],undefined)
+  const arts=Object.values(subArts)
+  assert.equal(arts.filter(a=>!a.troop).length,15)
+  for(const troop of ['shield','spear','cavalry','crossbow']){
+    assert.equal(arts.filter(a=>a.troop===troop).length,troop==='cavalry'?3:troop==='shield'?1:2)
+    assert.equal(validSevenLoadout(Object.keys(sevenOfficers).find(n=>sevenOfficers[n].troop===troop),
+      {...emptySlots(),arts:['mountedShot',null]}),troop==='cavalry')
+    const name=Object.keys(sevenOfficers).find(n=>sevenOfficers[n].troop===troop && baseSkills(n).artId!=='thrust')
+    assert.ok(validSevenLoadout(name,{...emptySlots(),arts:['thrust',null]}))
+  }
 })

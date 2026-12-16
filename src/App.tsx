@@ -29,7 +29,7 @@ import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, ex
 import { studies, studyIds, studyCost, recruitCounts, recruitCost } from './research.ts'
 import { openingIds, termsFor, gradeOf } from './seven-ranks.ts'
 import { available, drawPrice, pools } from './training.ts'
-import { moraleBand, baseSkills, emptySlots, passiveRules, sevenArtDescription, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
+import { moraleBand, baseSkills, emptySlots, passiveRules, sevenArtDescription, sevenArtKind, sevenArtKinds, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
 import type { SevenClass, SevenLoadout } from './seven-abilities.ts'
 import { lateBattleFactors, lateBattleMultiplier, lateBattleStart, sevenArtArea, sevenArtPreview, sevenArtTargets } from './seven-combat.ts'
 
@@ -116,8 +116,8 @@ function SevenAbilityEditor({ id, state, dispatch }: Pick<ScreenProps, 'state' |
   }
   return <details className="ability-editor">
     <summary>특기·전법 편성 · {base.trait.name} / {base.art.name}</summary>
-    <p><strong>특기 1 · {base.traitId ? "공용" : "개인"} 고정 · {base.trait.name}</strong><small>{base.trait.description}</small></p>
-    <p><strong>전법 1 · {base.artId ? "공용" : "개인"} 고정 · {base.art.name}</strong><small>{sevenArtDescription(base.art)}</small></p>
+    <p><strong>특기 1 · {base.traitId ? "공용" : "고유"} 고정 · {base.trait.name}</strong><small>{base.trait.description}</small></p>
+    <p><strong>전법 1 · 공용 고정 · {base.art.name}</strong><small>{sevenArtDescription(base.art)}</small></p>
     <small>야영지 수련소에서 획득한 능력만 추가할 수 있습니다. 해제하면 보관함으로 돌아갑니다.</small>
     {(['traits', 'arts'] as const).map(kind => <fieldset key={kind}><legend>추가 {kind === 'traits' ? '특기' : '전법'} · 2칸</legend>
       {loadout[kind].map((selected, slot) => <label key={slot}>{kind === 'traits' ? '특기' : '전법'} {slot + 2}
@@ -129,7 +129,7 @@ function SevenAbilityEditor({ id, state, dispatch }: Pick<ScreenProps, 'state' |
             (key === selected || available(state,kind,key) > 0) &&
             (!('troop' in item) || !item.troop || item.troop === officer.troop))
             .map(([key, item]) => <option key={key} value={key} disabled={loadout[kind].some((value, index) => index !== slot && value === key)}>
-              {item.name}{'cooldown' in item ? ` · ${item.cooldown}턴` : ''}{'troop' in item && item.troop ? ` · ${sevenClasses[item.troop as SevenClass].name}` : ''}
+              {kind==='arts' && `[${sevenArtKind(subArts[key])}] `}{item.name}{'cooldown' in item ? ` · ${item.cooldown}턴` : ''}{'troop' in item && item.troop ? ` · ${sevenClasses[item.troop as SevenClass].name}` : ''}
             </option>)}
         </select>
         <small>{selected ? kind === 'traits' ? subTraits[selected].description : sevenArtDescription(subArts[selected]) : '빈 슬롯'}</small>
@@ -218,6 +218,7 @@ function FirstBattleLobby({ state, dispatch, data }: ScreenProps) {
 }
 
 function attackRangeLabel(unit: Unit, grid?: Battle['grid']) {
+  if (unit.seven) return `${unit.range}hex`
   const kind = unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
   if (kind === 'ranged') return grid === 'hex' ? '주변 2칸' : '주변 2칸 (바깥 모서리 제외)'
   if (kind === 'infantry' || kind === 'cavalry') return grid === 'hex' ? '인접 6방향' : '인접 8방향'
@@ -639,7 +640,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       <div className="terrain-status">
         {!data.expedition && <span>목표 · {objective}</span>}
         <strong>지형 {terrainName ?? '—'}{tileBurning && ' · 화계'}</strong>
-        {sevenPreview.map(({ target, damage, chance }) => <span key={target.id}>{target.name}{chance !== undefined ? ` · 혼란 성공률 ${chance}%` : damage > 0 ? ` · 예상 피해 ${damage}` : ' · 지원/약화 대상'}</span>)}
+        {sevenPreview.map(({ target, damage, chance, recovery }) => <span key={target.id}>{target.name}{chance !== undefined ? ` · 혼란 성공률 ${chance}%` : damage > 0 ? ` · 예상 피해 ${damage}` : ' · 지원/약화 대상'}{recovery !== undefined && ` · 예상 회복 ${recovery}`}</span>)}
         {support && target && 'energy' in support && <span>{target.name} · 기력 {support.energy! > 0 ? '+' : ''}{support.energy}</span>}
         {support && target && 'hp' in support && <span>{target.name} · 병력 +{support.hp}</span>}
         {support && target && 'cleanse' in support && <span>{target.name} · {support.cleanse} 해제</span>}
@@ -706,6 +707,7 @@ function Rank({name}: {name:string}) {
 
 function Training({state,dispatch}: Pick<ScreenProps,'state'|'dispatch'>) {
   const [kind,setKind] = useState<'traits'|'arts'>('traits')
+  const [category,setCategory] = useState<string>('전체')
   const last = state.lastDraw
   const entries = Object.entries(pools[kind])
   return <section className="military-research training">
@@ -721,11 +723,15 @@ function Training({state,dispatch}: Pick<ScreenProps,'state'|'dispatch'>) {
     <p role="status">{last && <>최근 획득 · {last.ids.map(id=>pools[last.kind][id].name).join(' / ')}</>}</p>
     <h3>보관함 · 사용 가능 / 총 보유</h3>
     <p>출전 편성에서 장수별로 장착하세요. 해제하면 반환됩니다. 이름을 누르면 효과를 볼 수 있습니다.</p>
-    <div className="training-stock">{entries.map(([id,item])=>{
+    {kind==='arts' && <div className="camp-tabs" role="group" aria-label="보관함 전법 종류">
+      {['전체',...sevenArtKinds].map(label=><button key={label} aria-pressed={category===label}
+        onClick={()=>setCategory(label)}>{label}</button>)}
+    </div>}
+    <div className="training-stock">{entries.filter(([id])=>kind!=='arts' || category==='전체' || sevenArtKind(subArts[id])===category).map(([id,item])=>{
       const total = state.stock?.[kind][id] ?? 0
       const troop = kind==='arts' && subArts[id].troop
       const worn = state.roster.filter(key=>state.abilityLoadouts?.[key]?.[kind].includes(id))
-      return <details key={id}><summary><b>{available(state,kind,id)} / {total}</b>{item.name}{troop && ' · '+sevenClasses[troop].name}</summary>
+      return <details key={id}><summary><b>{available(state,kind,id)} / {total}</b>{kind==='arts' && `[${sevenArtKind(subArts[id])}] `}{item.name}{troop && ' · '+sevenClasses[troop].name}</summary>
         <p>{kind==='traits'?subTraits[id].description:sevenArtDescription(subArts[id])}</p>
         {!!worn.length && <small>장착 · {worn.map(key=>officerById[key].name).join(', ')}</small>}</details>
     })}</div>

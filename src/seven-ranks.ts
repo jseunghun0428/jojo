@@ -1,8 +1,9 @@
+// Curated grades affect draft cost and recruitment price only. Fixed abilities live in seven-abilities.ts.
 export const grades = {
-  S: { cost: 4, price: 500, names: '조조 관우 장비 조운 제갈량 사마의 주유 곽가 유비 마초 여포 동탁 원소 장각' },
-  A: { cost: 3, price: 350, names: '하후돈 하후연 장료 순욱 전위 허저 등애 황충 태사자 손책 감녕 육손 가후 방통 강유 위연 고순 심배 진궁 저수 화웅 장패 안량 문추 서영 학소 곽회 허유' },
-  B: { cost: 2, price: 200, names: '조인 서황 장합 만총 주태 능통 정봉 서성 장임 노숙 서서 조창 순유 정욱 법정 초선 주창 장보 장량 이각 곽사 장제 장만성 관해 고람 순우경 모개 조진 신비 사마부 한호 진태 이유 곽도 채모 양서 손례 조순 왕쌍 하후패' },
-  C: { cost: 1, price: 100, names: '우금 문빙 조홍 한당 장익 엄안 조비 악진 이전 유엽' },
+  S: { cost: 4, price: 500, names: '곽가 관우 동탁 마초 사마의 여포 원소 유비 육손 장각 장료 장비 제갈량 조운 조조 주유' },
+  A: { cost: 3, price: 350, names: '가후 감녕 강유 고순 곽회 노숙 등애 문추 방통 법정 서서 서영 서황 손책 순욱 순유 안량 위연 장합 저수 전위 조인 진궁 진태 태사자 하후돈 하후연 학소 허저 화웅 황충' },
+  B: { cost: 2, price: 200, names: '고람 곽도 곽사 관해 괴월 능통 만총 모개 문빙 사마부 서성 손례 순우경 신비 심배 악진 왕쌍 우금 유엽 이각 이유 장량 장만성 장보 장임 장제 장패 정봉 정욱 조비 조순 조진 조창 주창 주태 채모 초선 하후패 한호 허유' },
+  C: { cost: 1, price: 100, names: '고승 대릉 동민 등무 마준 배원소 번조 봉기 부손 비요 손중 신평 악침 양건 양서 엄안 엄정 여광 여상 여위황 왕방 우보 원담 원상 원희 유벽 유종 윤상 이숙 이전 장막 장윤 장익 장초 장호 정원지 조홍 진랑 파재 팽탈 하의 하후무 하후은 한거자 한당 한맹 한충 호준 호진 황소' },
 } as const
 export type Grade = keyof typeof grades
 const roster = new Map((Object.keys(grades) as Grade[]).flatMap(rank =>
@@ -10,4 +11,4 @@ const roster = new Map((Object.keys(grades) as Grade[]).flatMap(rank =>
 export const gradeOf = (name: string): Grade => roster.get(name) ?? 'C'
 export const termsFor = (name: string) => grades[gradeOf(name)]
 export const openingIds = ['yeon','ha','seo','jin','dan','ryeo','baek','guard-3','guard-4','yul','li-dian','yue-jin']
-export const suggestedIds = ['yeon','baek','jin','yul']
+export const suggestedIds = ['yeon','yul','jin','li-dian']

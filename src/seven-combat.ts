@@ -253,15 +253,15 @@ export function healSeven(battle: Battle, source: Unit, target: Unit, percent: n
   let multiplier=1+(has(source,'medicine') ? .2 : 0)
   if(aura(adjacent(battle,target),u=>rule(u)==='supply',true)) multiplier+=.15
   if(rule(source)==='rearSupport' && !adjacent(battle,source,false).length) multiplier+=.15
-  const restored=restoreTroops(battle,source,target,percent*multiplier,shared)
+  const restored=restoreTroops(battle,source,target,target.hp*(percent*multiplier)/100,shared)
   if(restored && has(source,'medicine')) trigger(source,'medicine')
   if(restored && rule(source)==='rearSupport' && !adjacent(battle,source,false).length) trigger(source)
   return restored
 }
 
-function restoreTroops(battle: Battle, source: Unit, target: Unit, percent: number, shared=false) {
+function restoreTroops(battle: Battle, source: Unit, target: Unit, troops: number, shared=false) {
   if (!target.seven || target.currentHP <= 0) return 0
-  const amount=Math.max(0,Math.min(target.hp-target.currentHP,Math.floor(target.hp*.2)-target.seven.healed,Math.floor(target.hp*percent/100)))
+  const amount=Math.max(0,Math.min(target.hp-target.currentHP,Math.floor(target.hp*.2)-target.seven.healed,Math.floor(troops)))
   target.currentHP+=amount; target.seven.healed+=amount
   if(source.stats) source.stats.healed+=amount
   if(amount) log(battle,`${source.name} → ${target.name} · 병력 ${amount} 회복 (누적 ${target.seven.healed}/${Math.floor(target.hp*.2)})`)
@@ -315,7 +315,7 @@ export function sevenHit(battle: Battle, source: Unit | undefined, target: Unit,
   if(before>0 && !target.currentHP) {
     for(const friend of alive(battle,target.side)) {
       sevenMorale(battle,friend,-5)
-      if(rule(friend)==='deathHeal') { trigger(friend); restoreTroops(battle,friend,friend,5) }
+      if(rule(friend)==='deathHeal') { trigger(friend); restoreTroops(battle,friend,friend,friend.hp*5/100) }
       if(rule(friend)==='deathGuard' && distance(battle,friend,target)<=1) { trigger(friend); addSevenEffect(battle,friend,friend,'defense',15) }
     }
     if(source && source.currentHP>0 && source.side!==target.side) {
@@ -324,7 +324,7 @@ export function sevenHit(battle: Battle, source: Unit | undefined, target: Unit,
       const heal = (elated ? 3 : 0) + (rule(source)==='killHeal' ? 5 : 0)
       if(elated) trigger(source,'elated')
       if(rule(source)==='killHeal') trigger(source)
-      if (heal) restoreTroops(battle,source,source,heal)
+      if (heal) restoreTroops(battle,source,source,source.hp*heal/100)
       source.seven!.daily.kill=battle.round
       if(rule(source)==='terror') { trigger(source); for(const enemy of adjacent(battle,source,false)) sevenMorale(battle,enemy,-10) }
       for(const commander of [source,...adjacent(battle,source)].filter(u=>rule(u)==='leader' && u.seven?.daily.leader!==battle.round)) {
@@ -450,7 +450,8 @@ export function sevenArtPreview(battle: Battle, unit: Unit, id: string, aim: Poi
   simulation.events=[]
   const source=simulation.units.find(u=>u.id===unit.id)!
   if(!useSevenArt(simulation,source,id,aim,()=>0)) return []
-  return targets.map(target=>({target,chance:art.effects?.confusion ? confusionChance(unit,target) : undefined,damage:art.power ? Math.max(0,target.currentHP-simulation.units.find(u=>u.id===target.id)!.currentHP) : 0}))
+  const recovery=art.drain ? source.seven!.healed-unit.seven!.healed : undefined
+  return targets.map(target=>({target,recovery,chance:art.effects?.confusion ? confusionChance(unit,target) : undefined,damage:art.power ? Math.max(0,target.currentHP-simulation.units.find(u=>u.id===target.id)!.currentHP) : 0}))
 }
 function moveSeven(battle: Battle, unit: Unit, path: Point[]) {
   if(!path.length) return
@@ -529,6 +530,7 @@ export function useSevenArt(battle: Battle, unit: Unit, id: string, aim: Point, 
       if(art.actedBonus && target.done) power*=1.15
       let damage=0
       for(let hit=0;hit<(art.hits ?? 1) && target.currentHP>0 && unit.currentHP>0;hit++) damage+=sevenHit(battle,unit,target,sevenDamage(battle,unit,target,{power,school:art.school,artId:id,targets:targets.length,pierce:art.pierce,fire:art.fire,record:true}),false,art.school ?? 'physical')
+      if(art.drain) restoreTroops(battle,unit,unit,damage*art.drain/100)
       impacts.push({attacker:unit.id,target:target.id,kind:'attack' as const,damage,remainingHP:target.currentHP,blocked:false,technique:art.name,...(art.fire ? {element:'fire' as const} : {})})
     }
     if(art.heal) healSeven(battle,unit,target,art.heal*(rule(unit)==='varied' && state.lastArt && state.lastArt!==id ? 1.1 : 1))
