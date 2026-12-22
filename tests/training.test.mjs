@@ -5,7 +5,7 @@ import { officers, officerById } from '../src/data.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
 import { baseSkills, emptySlots, hasTrait, sevenArts, sevenOfficers, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
 import { grades, gradeOf, openingIds, termsFor } from '../src/seven-ranks.ts'
-import { available } from '../src/training.ts'
+import { available, mergeAssaultTraits } from '../src/training.ts'
 
 const act = (s,a) => campaignReducer(s,a,expeditionCampaign)
 const start = act(createCampaign(true),{type:'recommended'})
@@ -25,11 +25,12 @@ test('grade pricing and opening candidates are expedition-only',()=>{
     assert.equal(act({...offer,gold:price},buy).gold,0)
   }
 })
-test('등급 명단은 전체 장수를 한 번씩 포함하며 등급과 고유 능력은 독립적이다',()=>{
+test('등급 명단은 전체 장수를 한 번씩 포함하며 미배정 장수도 고정 전법을 유지한다',()=>{
   const names=Object.values(grades).flatMap(g=>g.names.split(' '))
   assert.deepEqual(names.sort(),Object.keys(sevenOfficers).sort())
+  assert.equal(names.filter(name=>!baseSkills(name).traitId).length,42)
   for(const [name,grade,trait,art] of [
-    ['장합','A','속공','돌파'],['장료','S','위진소요','돌파'],['조인','A','철벽','방패진'],
+    ['장합','A','속공','돌파'],['장료','S','없음','돌파'],['조인','A','철벽','방패진'],
 
   ]){
     const b=baseSkills(name)
@@ -145,4 +146,19 @@ test('연격은 전 병종 공용이고 가사는 기병 전용이다',()=>{
     const name=Object.keys(sevenOfficers).find(n=>sevenOfficers[n].troop===troop && baseSkills(n).artId!=='thrust')
     assert.ok(validSevenLoadout(name,{...emptySlots(),arts:['thrust',null]}))
   }
+})
+
+test('무예를 맹공으로 통합해도 보유 수량이 보존되고 중복 장착되지 않는다',()=>{
+  const save={
+    stock:{traits:{martial:2,assault:1},arts:{}},
+    abilityLoadouts:{baek:{traits:['martial','assault'],arts:[null,null]}},
+    battle:{units:[{seven:{loadout:{traits:[null,'martial'],arts:[null,null]}}}]},
+    lastDraw:{kind:'traits',ids:['martial','iron']}
+  }
+  mergeAssaultTraits(save)
+  mergeAssaultTraits(save)
+  assert.deepEqual(save.stock.traits,{assault:3})
+  assert.deepEqual(save.abilityLoadouts.baek.traits,['assault',null])
+  assert.deepEqual(save.battle.units[0].seven.loadout.traits,[null,'assault'])
+  assert.deepEqual(save.lastDraw.ids,['assault','iron'])
 })

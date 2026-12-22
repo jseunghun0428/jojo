@@ -6,7 +6,7 @@ import { officers } from '../src/data.ts'
 import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
 import { battleAttributes, forecastAttack, initiativeQueue, movementLimit, reachable, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
-import { baseSkills, defaultSevenLoadout, passiveRules, sevenArtDescription, sevenArtKind, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
+import { baseSkills, defaultSevenLoadout, sevenArtDescription, sevenArtKind, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
 import { disruptionChance, addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, lateBattleMultiplier, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
 
 const empty = () => ({ traits: [null,null], arts: [null,null] })
@@ -64,7 +64,9 @@ test('every playable officer and all enemy candidates have four-class abilities 
   for(const name of names) {
     const officer=sevenOfficers[name]
     assert.ok(officer,name)
-    assert.ok(passiveRules[officer.trait.rule],name)
+    const base=baseSkills(name)
+    if(base.traitId) assert.equal(base.trait,subTraits[base.traitId],name)
+    else assert.equal(base.trait.name,'없음',name)
     assert.ok(validSevenLoadout(name,defaultSevenLoadout(name)),name)
     assert.ok([1,2].includes(officer.art.cooldown),name)
     assert.ok(!sevenArtDescription(officer.art).includes('기력'))
@@ -170,7 +172,7 @@ test('healing cannot resurrect or refill the casualty budget with multiple heale
   assert.equal(c.currentHP,0)
 })
 
-test('stacked reductions cap at 35%, protection cannot recurse, and fatal survival fires once',()=>{
+test('stacked reductions cap at 35%, protection cannot recurse, and 주태 takes lethal damage',()=>{
   const source=unit('정원지','enemy',2),target=unit('손책','ally',3),friend=unit('조홍','ally',4)
   const battle=arena(source,target,friend)
   target.currentHP=1000
@@ -182,9 +184,8 @@ test('stacked reductions cap at 35%, protection cannot recurse, and fatal surviv
   addSevenEffect(battle,friend,target,'protect',30); addSevenEffect(battle,target,friend,'protect',30)
   sevenHit(battle,source,target,1000)
   assert.equal(target.currentHP,300); assert.equal(friend.currentHP,3700)
-  const immortal=unit('주태','ally',5); battle.units.push(immortal)
-  sevenHit(battle,source,immortal,99999); assert.equal(immortal.currentHP,1)
-  sevenHit(battle,source,immortal,99999); assert.equal(immortal.currentHP,0)
+  const defender=unit('주태','ally',5); battle.units.push(defender)
+  sevenHit(battle,source,defender,99999); assert.equal(defender.currentHP,0)
 })
 
 test('two-turn root expires at owner action end and grants one owner turn of immunity',()=>{
@@ -385,7 +386,7 @@ test('threshold morale losses happen once each, including a single hit crossing 
   assert.equal(b.morale,30)
 })
 
-test('kill, casualty, discipline, waiting and passive recovery apply without free daily morale',()=>{
+test('kill, casualty, discipline, waiting and elated recovery apply without free daily morale',()=>{
   const a=unit('배원소','ally',2), b=unit('정원지','enemy',3), c=unit('유벽','enemy',5)
   const fight=arena(a,b,c)
   a.seven.loadout.traits=['elated','order']
@@ -393,7 +394,7 @@ test('kill, casualty, discipline, waiting and passive recovery apply without fre
   beginSevenTurn(fight,a)
   assert.equal(a.morale,50)
   sevenHit(fight,a,b,4000)
-  assert.deepEqual([a.morale,a.currentHP,c.morale,c.currentHP],[65,3320,45,3200])
+  assert.deepEqual([a.morale,a.currentHP,c.morale,c.currentHP],[65,3120,45,3000])
   sevenHit(fight,c,a,1320)
   assert.equal(a.morale,60)
   finishSevenTurn(fight,a,true)
@@ -406,16 +407,16 @@ test('kill, casualty, discipline, waiting and passive recovery apply without fre
   assert.equal(next.units[0].morale,55)
 })
 
-test('opening guard, charm, and persuasion affect the intended units',()=>{
+test('고유 특기 제거 후 개전·피격 효과와 부손의 약화 보너스가 발동하지 않는다',()=>{
   const leader=unit('장막','ally',1), ally=unit('초선','ally',2), foe=unit('부손','enemy',3)
   const fight=arena(leader,ally,foe)
   beginSevenTurn(fight,leader)
-  assert.equal(sevenEffect(ally,'defense'),15)
+  assert.equal(sevenEffect(ally,'defense'),0)
   sevenHit(fight,foe,ally,2000)
-  assert.equal(sevenEffect(foe,'attack'),-10)
+  assert.equal(sevenEffect(foe,'attack'),0)
   assert.ok(useSevenArt(fight,foe,signatureId(foe.name),ally))
   assert.equal(ally.morale,29)
-  assert.equal(ally.seven.effects.find(e=>e.source===foe.id && e.kind==='defense').value,-12)
+  assert.equal(ally.seven.effects.find(e=>e.source===foe.id && e.kind==='defense').value,-10)
 })
 
 test('all catalog entries resolve, every art casts and agrees with preview',()=>{
@@ -425,7 +426,6 @@ test('all catalog entries resolve, every art casts and agrees with preview',()=>
   for(const [id,art] of Object.entries(subArts))
     rows.push([Object.keys(sevenOfficers).find(n=>!art.troop || sevenOfficers[n].troop===art.troop),id,art])
   for(const [name,id,art] of rows) {
-    assert.ok(passiveRules[sevenOfficers[name].trait.rule].description)
     assert.ok(validSevenLoadout(name,defaultSevenLoadout(name)))
     assert.ok([1,2].includes(art.cooldown) && sevenArtDescription(art))
     const a=unit(name,'ally',3), b=unit('조조','enemy',4), c=unit('유비','ally',2)
@@ -444,35 +444,19 @@ test('all catalog entries resolve, every art casts and agrees with preview',()=>
   }
 })
 
-test('camp, competition, physical school and terrain passives have strict boundaries',()=>{
-  for(const name of ['한거자','원담','장패','곽회','관우','안량','서영']){
-    const a=unit(name,'ally',3), b=unit('조조','enemy',4), c=unit('유비','ally',2)
-    const fight=arena(a,b,c)
-    const hit=(ctx={})=>sevenDamage(fight,a,b,ctx)
-    const base=hit(), taken=sevenDamage(fight,b,a)
-    if(name==='한거자'){
-      fight.map[3]='.....c......'; assert.equal(hit(),base)
-      fight.map[3]='.....B......'; assert.ok(hit()>base)
-    }else if(name==='원담'){
-      b.seven.daily.kill=1; assert.equal(hit(),base)
-      c.seven.daily.kill=1; assert.ok(hit()>base)
-      fight.round++; assert.equal(hit(),base)
-    }else if(['장패','곽회'].includes(name)){
-      for(const tile of 'GBcMfp'){
-        fight.map[3]='...'+tile+'........'
-        assert.equal(hit()>base,'Mfp'.includes(tile))
-        assert.equal(sevenDamage(fight,b,a)<taken,'Mfp'.includes(tile))
-      }
-    }else if(name==='서영'){
-      const ctx={school:'strategy',artId:'fire'}, magic=hit(ctx)
-      b.currentHP--; assert.equal(hit(ctx),magic); assert.ok(hit()>base)
-    }else{
-      assert.ok(hit({artId:'strike'})>=base)
-      b.currentHP=2000
-      const counter=hit({counter:true}), normal=hit(), magic=hit({school:'strategy'})
-      b.currentHP=1999
-      assert.ok(hit({counter:true})<counter && hit()<normal)
-      assert.equal(hit({school:'strategy'}),magic)
+test('맹공은 물리 공격에만 적용되고 추격은 적 병력이 절반일 때부터 적용된다',()=>{
+  const a=unit('관우','ally',3), b=unit('조조','enemy',4)
+  const fight=arena(a,b)
+  for(const hp of [2001,2000]){
+    b.currentHP=hp
+    for(const school of ['physical','strategy']){
+      const hit=()=>sevenDamage(fight,a,b,{school})
+      a.seven.loadout.traits=[null,null]
+      const base=hit()
+      a.seven.loadout.traits=['assault',null]
+      assert.equal(hit()>base,school==='physical')
+      a.seven.loadout.traits=['pursuit',null]
+      assert.equal(hit()>base,hp<=b.hp/2)
     }
   }
 })
@@ -521,15 +505,15 @@ test('catalogs agree with registered names, passive text, cooldown and range',()
   const traits=catalog('특기'), arts=catalog('전법')
   for(const name of Object.keys(sevenOfficers)){
     const o=baseSkills(name)
-    assert.ok(traits.includes([name,o.traitId?'공용':'고유',o.trait.name].join(' | ')),name)
+    assert.ok(traits.includes([name,o.traitId?'공용':'미배정',o.trait.name].join(' | ')),name)
     assert.ok(arts.includes([name,sevenArtKind(o.art),o.art.name].join(' | ')),name)
-    if(!o.traitId) assert.ok(traits.includes([o.trait.name,name,o.trait.description].join(' | ')),name)
+    if(!o.traitId) assert.equal(o.trait.name,'없음',name)
   }
   for(const t of Object.values(subTraits)) assert.ok(traits.includes(t.name+' | '+t.description),t.name)
   for(const a of Object.values(subArts)) assert.ok(arts.includes([sevenArtKind(a),a.name,(a.cooldown-1)+'턴',a.troopRange?'병종 사거리':a.range+'hex'].join(' | ')),a.name)
 })
 
-test('direct forecasts include lethal survival and actual redirected troops',()=>{
+test('direct forecasts include lethal damage and actual redirected troops',()=>{
   const a=unit('관우','ally',2), b=unit('조조','enemy',3), c=unit('유비','enemy',4)
   const fight=arena(a,b,c)
   addSevenEffect(fight,c,b,'protect',30)
@@ -539,9 +523,9 @@ test('direct forecasts include lethal survival and actual redirected troops',()=
   assert.equal(target.stats.received,predicted.damage)
   assert.equal(source.stats.dealt,predicted.damage+guard.stats.shared)
   assert.equal(source.stats.attacks,1)
-  const survivor=unit(Object.keys(sevenOfficers).find(n=>sevenOfficers[n].trait.rule==='immortal'),'enemy',3)
+  const survivor=unit('주태','enemy',3)
   survivor.currentHP=2
-  assert.equal(forecastAttack(arena(a,survivor),a,survivor).damage,1)
+  assert.equal(forecastAttack(arena(a,survivor),a,survivor).damage,2)
   assert.equal(survivor.seven.survived,false)
 })
 
@@ -781,14 +765,14 @@ test('맹공·무예·책사·철벽·간파는 일반 공격과 전법 구분 �
   }
 })
 
-test('일반 공격도 은인자중을 소모하고 문무겸비의 물리 공격으로 기록된다',()=>{
+test('미배정 장수는 대기나 직전 책략으로 일반 공격 보너스를 얻지 않는다',()=>{
   for(const name of ['사마의','강유']){
     const a=unit(name,'ally',1), b=unit('조조','enemy',2), fight=arena(a,b)
     const base=forecastAttack(fight,a,b).damage
     if(name==='사마의') finishSevenTurn(fight,a,true)
     else a.seven.lastSchool='strategy'
     const predicted=forecastAttack(fight,a,b).damage
-    assert.ok(predicted>base)
+    assert.equal(predicted,base)
     const next=step(fight,{type:'attack',unit:a.id,target:b.id})
     assert.equal(next.units[1].currentHP,b.hp-predicted)
     assert.equal(next.units[0].seven.lastSchool,'physical')
