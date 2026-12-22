@@ -13,7 +13,7 @@ import type { CampaignData, JoProfile } from './jo-game.ts'
 import { createWebHexCampaign } from './hex-stages.ts'
 import { expeditionTroopClasses, expeditionTroopFor, roles, troopClasses, troopClassFor, troopSpecialtyNames } from './unit-classes.ts'
 import type { Role, TroopClass } from './unit-classes.ts'
-import { campaignReducer, draftCost, initialProgression, loadCampaign, requiredShipIds, saveCampaign, settleClear } from './campaign.ts'
+import { campaignReducer, draftCost, expeditionReward, initialProgression, loadCampaign, requiredShipIds, saveCampaign, settleClear } from './campaign.ts'
 import type { Action, Campaign } from './campaign.ts'
 import { attackCells, attributesOf, battleAttributes, canAttack, controlStatus, deploymentPreviews, extinguishCells, extinguishChance, forecastAttack, initiativeQueue, isBurning, key, movementCost, movementLimit, movementPath, movesFor, physicalStats, playBattle, strategyPreviews, terrainAt, troopArtPreviews, unitAt, warArtArea, warArtCells, warArtEffect, warArtsFor } from './combat.ts'
 import type { Battle, BattleAction, Unit } from './combat.ts'
@@ -26,10 +26,10 @@ import type { StageEntry } from './stage-library.ts'
 import type { ItemId, Point } from './data.ts'
 import { ExpeditionTitle } from './ExpeditionTitle.tsx'
 import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, expeditionCampaign, isLateRegularStage, enemyResearchFor, TROOP_LIMIT, troopBudget, troopCapacity } from './expedition.ts'
-import { studies, studyIds, studyCost, recruitCounts, recruitCost } from './research.ts'
+import { studies, studyIds, tiers, unlockedTier, studyCost, recruitCounts, recruitCost } from './research.ts'
 import { openingIds, termsFor, gradeOf } from './seven-ranks.ts'
 import { available, drawPrice, pools } from './training.ts'
-import { moraleBand, baseSkills, emptySlots, passiveRules, sevenArtDescription, sevenArtKind, sevenArtKinds, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
+import { moraleBand, baseSkills, emptySlots, sevenArtDescription, sevenArtKind, sevenArtKinds, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
 import type { SevenClass, SevenLoadout } from './seven-abilities.ts'
 import { lateBattleFactors, lateBattleMultiplier, lateBattleStart, sevenArtArea, sevenArtPreview, sevenArtTargets } from './seven-combat.ts'
 
@@ -116,7 +116,7 @@ function SevenAbilityEditor({ id, state, dispatch }: Pick<ScreenProps, 'state' |
   }
   return <details className="ability-editor">
     <summary>특기·전법 편성 · {base.trait.name} / {base.art.name}</summary>
-    <p><strong>특기 1 · {base.traitId ? "공용" : "고유"} 고정 · {base.trait.name}</strong><small>{base.trait.description}</small></p>
+    <p><strong>특기 1 · {base.traitId ? "공용 고정" : "미배정"} · {base.trait.name}</strong><small>{base.trait.description}</small></p>
     <p><strong>전법 1 · 공용 고정 · {base.art.name}</strong><small>{sevenArtDescription(base.art)}</small></p>
     <small>야영지 수련소에서 획득한 능력만 추가할 수 있습니다. 해제하면 보관함으로 돌아갑니다.</small>
     {(['traits', 'arts'] as const).map(kind => <fieldset key={kind}><legend>추가 {kind === 'traits' ? '특기' : '전법'} · 2칸</legend>
@@ -229,9 +229,9 @@ function researchSummary(research: NonNullable<Battle['enemyResearch']>) {
   return studyIds.filter(id => research[id]).map(id => studies[id].name + ' Lv.' + research[id]).join(' · ') || '없음'
 }
 
-function UnitDetails({ unit, map, terrainNames, grid, enemyResearch }: { enemyResearch?: Battle['enemyResearch']; unit: Unit; map: readonly string[]; terrainNames?: string[]; grid?: Battle['grid'] }) {
+function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch }: { battle: Battle; enemyResearch?: Battle['enemyResearch']; unit: Unit; map: readonly string[]; terrainNames?: string[]; grid?: Battle['grid'] }) {
   const status = controlStatus(unit)
-  const { attack, defense } = physicalStats(unit)
+  const { attack, defense } = physicalStats(unit,battle)
   const terrain = terrainAt(map, unit)
   const terrainId = joTerrainId(map, unit)
   const terrainName = terrainId === undefined ? terrain && terrains[terrain].name : terrainNames?.[terrainId]
@@ -259,7 +259,7 @@ function UnitDetails({ unit, map, terrainNames, grid, enemyResearch }: { enemyRe
     }}>
       <summary>특기·전법 상세 · {sevenArts(unit.name, unit.seven).map(({ id, art }) => `${art.name} ${unit.seven!.cooldowns[id] || '준비'}`).join(' / ')}</summary>
       {unit.seven.ranked ? <p><Rank name={unit.name} />특기 1 · {baseSkills(unit.name).trait.name}<small>{baseSkills(unit.name).trait.description}</small></p>
-        : <p>전용 특기 · {sevenOfficers[unit.name].trait.name}<small>{passiveRules[sevenOfficers[unit.name].trait.rule].description}</small></p>}
+        : <p>특기 1 · 없음</p>}
       {unit.seven.loadout.traits.map((id, slot) => <p key={slot}>특기 {slot + 2} · {id ? subTraits[id].name : '없음'}{id && <small>{subTraits[id].description}</small>}</p>)}
       {sevenArts(unit.name, unit.seven).map(({ id, art }) => <p key={id}>{art.name} · {(unit.seven!.cooldowns[id] ?? 0) > 0 ? `남은 ${unit.seven!.cooldowns[id]}턴` : '사용 가능'}<small>{sevenArtDescription(art)}</small></p>)}
       {unit.side === 'enemy' && enemyResearch && <p>적군 연구 · {researchSummary(enemyResearch)}</p>}
@@ -503,8 +503,8 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
 
   const detailUnit = (inspected && unitAt(battle, inspected)) || selected || automated
   const danger = allies.some(u => u.captain && u.currentHP <= u.hp * .3)
-  const predictions = sevenPreview.map(({ target, damage, chance }) => ({
-    point: target, text: chance !== undefined ? `혼란 ${chance}%` : damage ? '−' + damage : '지원·약화',
+  const predictions = sevenPreview.map(({ target, damage, perHit, chance }) => ({
+    point: target, text: damage ? `${perHit ? '1타 ' : ''}−${damage}${chance !== undefined ? ' 혼란 '+chance+'%' : ''}` : chance !== undefined ? `혼란 ${chance}%` : '지원·약화',
   }))
   if (forecast && target) predictions.push({ point: target,
     text: `−${forecast.damage} · ${forecast.hit}%\n잔여 ${Math.max(0,target.currentHP-forecast.damage)}${forecast.counter ? ' · 반격 가능' : ''}` })
@@ -550,7 +550,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       </div>
     </header>
     <div className="battle-board">
-          <BattleMap expedition={data.expedition} map={battle.map} grid={battle.grid} image={background} layout={battle.board} units={battle.units} selected={focusedId} moves={moves} range={range} path={path} targets={targets} affected={affected} burning={battle.burning}
+          <BattleMap expedition={data.expedition} map={battle.map} grid={battle.grid} image={background} layout={battle.board} units={battle.units} selected={focusedId} moves={moves} range={range} path={path} targets={targets} affected={affected} flooded={battle.flooded} burning={battle.burning}
         extinguishedTerrain={battle.extinguishedTerrain}
         events={events} speed={speed} paused={paused} cameraPoint={cameraPoint} predictions={predictions}
         followAction={turnTransition === 'enemy' || !!automated}
@@ -569,7 +569,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
           <span>{stageName}</span>
           <h2>{battle.result === 'win' ? '승리' : '패배'}</h2>
           <p>{battle.result === 'win' ? (trialStage || data.expedition ? objective : `${objective} · 보상 ${stage.reward} G`) : '총대장이 쓰러졌습니다.'}</p>
-          {data.expedition && <SevenResults battle={battle} reward={stage.reward} />}
+          {data.expedition && <SevenResults battle={battle} reward={trialStage ? stage.reward : expeditionReward(battle, stage.reward)} />}
           {battle.result === 'win' && clear && <ul className="experience-results" aria-label="클리어 점수">
             <li>클리어 기본 {clear.basePoints}점</li>
             <li>일반 병사 격파 {clear.soldierPoints}점</li>
@@ -589,7 +589,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       {!battle.result && !showLog && <div className="recent-log">{battle.log.slice(-3).map((line,i) => <div key={i}>{line}</div>)}</div>}
       {!battle.result && detailUnit && <aside className="unit-panel">
         <button onClick={() => setCompact(!compact)}>{compact ? detailUnit.name + ' 상세 ▾' : '접기 ▴'}</button>
-        {!compact && <div className="battle-status"><UnitDetails enemyResearch={battle.enemyResearch} unit={detailUnit} map={battle.map} terrainNames={stage.jo?.terrainNames} grid={battle.grid} /></div>}
+        {!compact && <div className="battle-status"><UnitDetails battle={battle} enemyResearch={battle.enemyResearch} unit={detailUnit} map={battle.map} terrainNames={stage.jo?.terrainNames} grid={battle.grid} /></div>}
       </aside>}
     </div>
     {acting && <ol className="initiative-queue" aria-label="부대 행동 순서">
@@ -639,8 +639,8 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
     <div className="terrain-row">
       <div className="terrain-status">
         {!data.expedition && <span>목표 · {objective}</span>}
-        <strong>지형 {terrainName ?? '—'}{tileBurning && ' · 화계'}</strong>
-        {sevenPreview.map(({ target, damage, chance, recovery }) => <span key={target.id}>{target.name}{chance !== undefined ? ` · 혼란 성공률 ${chance}%` : damage > 0 ? ` · 예상 피해 ${damage}` : ' · 지원/약화 대상'}{recovery !== undefined && ` · 예상 회복 ${recovery}`}</span>)}
+        <strong>지형 {terrainName ?? '—'}{tileBurning && ' · 화계'}{tile && battle.flooded?.some(p=>key(p)===key(tile)) && ' · 수상 (공격력 -15%)'}</strong>
+        {sevenPreview.map(({ target, damage, perHit, chance, recovery }) => <span key={target.id}>{target.name}{damage > 0 ? ` · ${perHit ? '첫 타격' : '예상'} 피해 ${damage}` : chance === undefined ? ' · 지원/약화 대상' : ''}{chance !== undefined && ` · 혼란 성공률 ${chance}%`}{recovery !== undefined && ` · 예상 회복 ${recovery}`}</span>)}
         {support && target && 'energy' in support && <span>{target.name} · 기력 {support.energy! > 0 ? '+' : ''}{support.energy}</span>}
         {support && target && 'hp' in support && <span>{target.name} · 병력 +{support.hp}</span>}
         {support && target && 'cleanse' in support && <span>{target.name} · {support.cleanse} 해제</span>}
@@ -674,29 +674,33 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
 }
 
 function MilitaryResearch({ state, dispatch }: Pick<ScreenProps, 'state' | 'dispatch'>) {
-  const [group, setGroup] = useState('군수')
-  const groups = [...new Set(studyIds.map(id => studies[id].group))]
+  const current = unlockedTier(state.research)
   return <section className="military-research">
-    <p>이번 원정의 모든 아군에게 적용됩니다. 병종 연구는 해당 병종에만 적용됩니다.</p>
-    <div className="camp-tabs" role="group" aria-label="연구 분야">
-      {groups.map(name => <button key={name} aria-pressed={group === name} onClick={() => setGroup(name)}>{name}</button>)}
-    </div>
-    <div className="study-list">{studyIds.filter(id => studies[id].group === group).map(id => {
-      const study = studies[id]
-      const level = state.research?.[id] ?? 0
-      const cost = studyCost(id, level)
-      const complete = level >= study.max || (id === 'capacity' && troopCapacity(state) >= 10000)
-      return <section key={id}>
-        <strong>{study.name} · Lv.{level}/{study.max}</strong>
-        <p>단계당 {study.effect}</p>
-        {id === 'capacity' && <small>현재 상한 {troopCapacity(state).toLocaleString('ko-KR')}명 · 병력은 따로 배치하세요.</small>}
-        {!complete && <small>{state.gold < cost ? `군자금 ${cost - state.gold} G 부족` : `연구 후 잔액 ${state.gold - cost} G`}</small>}
-        <button className="secondary" disabled={complete || state.gold < cost}
-          aria-label={study.name + (complete ? ' 연구 완료' : ' 연구 ' + cost + ' G')}
-          onClick={() => dispatch({ type: 'research', id })}>{complete ? '연구 완료' : '연구 · ' + cost + ' G'}</button>
+    <p>각 티어의 모든 연구를 1단계 이상 완료하면 다음 티어가 열립니다.</p>
+    {tiers.map(({name, ids}, index) => {
+      const locked = index > current
+      const count = ids.filter(id => state.research?.[id]).length
+      return <section key={name} className="study-tier" data-locked={locked}>
+        <h3>{index + 1}티어 · {name}
+          <small>{locked ? '잠김 · ' + index + '티어 각 1단계 필요' : '1단계 달성 ' + count + '/' + ids.length}</small>
+        </h3>
+        <div className="study-list">{ids.map(id => {
+          const study = studies[id]
+          const level = state.research?.[id] ?? 0
+          const cost = studyCost(id, level)
+          const complete = level >= study.max || ((id === 'capacity' || id === 'capacityII') && level > 0 && troopCapacity(state) >= 10000)
+          return <section key={id}>
+            <strong>{study.max === 10 && study.group + ' · '}{study.name} · Lv.{level}/{study.max}</strong>
+            <p>단계당 {study.effect}</p>
+            {(id === 'capacity' || id === 'capacityII') && <small>현재 상한 {troopCapacity(state).toLocaleString('ko-KR')}명 · 병력은 따로 배치하세요.</small>}
+            {!locked && !complete && <small>{state.gold < cost ? `군자금 ${cost - state.gold} G 부족` : `연구 후 잔액 ${state.gold - cost} G`}</small>}
+            <button className="secondary" disabled={locked || complete || state.gold < cost}
+              aria-label={study.name + (locked ? ' 잠김' : complete ? ' 연구 완료' : ' 연구 ' + cost + ' G')}
+              onClick={() => dispatch({ type: 'research', id })}>{locked ? '잠김' : complete ? '연구 완료' : '연구 · ' + cost + ' G'}</button>
+          </section>
+        })}</div>
       </section>
-    })}</div>
-    {group === '전법' && <small>전용·서브에 동일하게 적용됩니다. 광역 전술은 실제 대상이 2부대 이상일 때 적용됩니다. 누적 회복 한도는 출전 병력의 20%입니다.</small>}
+    })}
   </section>
 }
 
@@ -752,7 +756,7 @@ function Camp({ state, dispatch, data }: ScreenProps) {
   const troops = data.expedition ? troopBudget(state) : null
   return <div className="panel camp-panel">
     <div className="panel-heading camp-heading">
-      <div>{!firstBattle && <span className="eyebrow">전장 {stageNumber(state.stage)} 승리{data.expedition && ` · 군자금 +${data.stages[state.stage - 1].reward} G`}</span>}<h2>야영지</h2>
+      <div>{!firstBattle && <span className="eyebrow">전장 {stageNumber(state.stage)} 승리{data.expedition && ` · 군자금 +${state.lastClearReward ?? data.stages[state.stage - 1].reward} G`}</span>}<h2>야영지</h2>
         <p>{atEnd ? '원정을 마쳤습니다.' : `${firstBattle ? '첫 전장' : '다음 전장'} · ${stageNumber(nextStage.number)} ${nextStage.name}`}</p>
         {data.source === 'jo' && <p>통합 Lv.{level} · {xp} / {level * 100} XP</p>}
         {needsShips.length > 0 && <p role="status">수상 출전 위치에 함선 필요 · {needsShips.map((id) => officerById[id].name).join('·')}</p>}
@@ -783,7 +787,7 @@ function Camp({ state, dispatch, data }: ScreenProps) {
     : tab === 'research' ? <MilitaryResearch state={state} dispatch={dispatch} />
     : tab === 'troops' && troops ? <section className="military-research">
       <p>모집한 병력은 예비 병력에 추가됩니다. 출전 편성에서 배치하세요.</p>
-      <p>징병 제도 할인 {(state.research?.levy ?? 0) * 5}% · 총병력 한도 {TROOP_LIMIT.toLocaleString('ko-KR')}명</p>
+      <p>징병 제도 할인 {(state.research?.levy ?? 0) * 6}% · 총병력 한도 {TROOP_LIMIT.toLocaleString('ko-KR')}명</p>
       <div className="camp-tabs">{recruitCounts.map(count => {
         const cost = recruitCost(count, state.research?.levy)
         return <button key={count} disabled={state.gold < cost || troops.total + count > TROOP_LIMIT}

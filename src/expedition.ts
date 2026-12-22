@@ -121,7 +121,8 @@ export const TROOP_STEP = 100
 export const DEFAULT_ASSIGNMENT = 1000
 export const assignedTroops = (state: Campaign, id: string) => state.troopAssignments?.[id] ?? DEFAULT_ASSIGNMENT
 export const troopCapacity = (state: Campaign) => Math.min(OFFICER_TROOPS,
-  (state.troopCapacityBase ?? DEFAULT_ASSIGNMENT) + ((state.spoils?.capacity ?? 0) + (state.research?.capacity ?? 0)) * TROOP_STEP)
+  (state.troopCapacityBase ?? DEFAULT_ASSIGNMENT) + (state.spoils?.capacity ?? 0) * TROOP_STEP
+  + 400 * ((state.research?.capacity ?? 0) + (state.research?.capacityII ?? 0)))
 
 export function troopBudget(state: Campaign) {
   const initial = state.initialTroops ?? Math.min(EXPEDITION_FIELD_LIMIT, state.roster.length) * DEFAULT_ASSIGNMENT
@@ -142,8 +143,7 @@ export function enemyResearchFor(stage: Stage): Research {
   const leaderName = stage.expedition?.chief ?? stage.enemies[0]?.name
   const leader = sevenOfficers[leaderName]
   if (!leader) return research
-  const specialty = { shield: 'counter', spear: 'pierce', cavalry: 'charge', crossbow: 'still' } as const
-  research[specialty[leader.troop]] = level + 1
+  research[`${leader.troop}Attack`] = level + 1
   return research
 }
 

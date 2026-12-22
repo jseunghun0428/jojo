@@ -6,7 +6,7 @@ import { initiativeQueue } from '../src/combat.ts'
 import { sevenAIPlan, sevenTroop } from '../src/seven-combat.ts'
 import { moraleBand, sevenClasses } from '../src/seven-abilities.ts'
 import { officers, officerById } from '../src/data.ts'
-import { studies, studyCost, recruitCounts, recruitCost } from '../src/research.ts'
+import { studies, tiers, unlockedTier, studyCost, recruitCounts, recruitCost } from '../src/research.ts'
 
 // Reproduce the pre-tuning baseline in this process only.
 if(process.argv.includes('--baseline')) Object.assign(sevenClasses.shield,{attack:13,defense:12})
@@ -23,11 +23,11 @@ const plans={
   균형:['capacity','capacity','shieldDefense','capacity','crossbowAttack','morale'],
   공격:['shieldAttack','crossbowAttack','capacity','capacity','morale'],
   방어:['capacity','shieldDefense','capacity','crossbowDefense','medic'],
-  특화:['crossbowAttack','still','capacity','crossbowDefense','capacity','spearAttack','pierce'],
+  특화:['crossbowAttack','armyAttack','capacity','crossbowDefense','capacity','spearAttack','armyDefense'],
   군수:['levy','medic','capacity','capacity','capacity','morale'],
 }
 const presets={
-  공격:{traits:['martial','strategist'],arts:['strike','fire']},
+  공격:{traits:['assault','strategist'],arts:['strike','fire']},
   생존:{traits:['insight','medicine'],arts:['heal','defend']},
 }
 const rows=[], cache=new Map()
@@ -72,11 +72,15 @@ function camp(initial,plan,continuous){
   const sequence=plans[plan]
   const budget=plan==='절반'?Math.floor(state.gold/2):state.gold
   for(let i=0;i<200 && sequence.length;i++){
-    const id=sequence.filter(k=>(state.research?.[k]??0)<studies[k].max)
+    const current = unlockedTier(state.research)
+    const pending = sequence.filter(k => (state.research?.[k] ?? 0) < studies[k].max)
+    if (!pending.length) break
+    const id = pending.filter(k => tiers.findIndex(t => t.ids.includes(k)) <= current)
       .sort((a,b)=>(state.research?.[a]??0)/sequence.filter(k=>k===a).length-(state.research?.[b]??0)/sequence.filter(k=>k===b).length)[0]
+      ?? tiers[current].ids.find(k => !state.research?.[k])
     if(!id) break
     const cost=studyCost(id,state.research?.[id]??0)
-    const reserve=id==='capacity'?recruitCost(100*team.length,state.research?.levy):0
+    const reserve=id.startsWith('capacity')?recruitCost(400*team.length,state.research?.levy):0
     if(cost+reserve>state.gold || costs.research+cost>budget) break
     assert.ok(pay({type:'research',id},'research'))
     while(refill()) { /* capacity creates no troops */ }

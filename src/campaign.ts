@@ -3,17 +3,17 @@ import { resolveDeployment, ships, siegeEquipment } from './deployments.ts'
 import type { Loadout } from './deployments.ts'
 import { DRAFT_LIMIT, FIELD_LIMIT, STAGE_COUNT, enemyKindFor, items, officerById, officers, recommendedIds, starterIds, stageDeployment, treasureById, treasures } from './data.ts'
 import type { ItemId, Stage } from './data.ts'
-import { MAX_ENERGY, isSoldier, isWater, newBattle, playBattle, resumeInitiativeBattle, startInitiativeBattle, syncDeploymentPositions, troopStrength, unitStats } from './combat.ts'
+import { MAX_ENERGY, battleAttributes, isSoldier, isWater, newBattle, playBattle, resumeInitiativeBattle, startInitiativeBattle, syncDeploymentPositions, troopStrength, unitStats } from './combat.ts'
 import type { Battle, BattleAction } from './combat.ts'
 import { roles, troopClasses } from './unit-classes.ts'
 import type { TroopClass } from './unit-classes.ts'
 import { webCampaign } from './jo-game.ts'
 import type { CampaignData } from './jo-game.ts'
 import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, TROOP_LIMIT, expeditionCampaign, prepareExpedition, troopBudget, troopCapacity } from './expedition.ts'
-import { studies, studyCost, removeRetiredStudies, recruitCounts, recruitCost, type Study, type Research } from './research.ts'
+import { studies, tiers, unlockedTier, studyCost, removeRetiredStudies, recruitCounts, recruitCost, type Study, type Research } from './research.ts'
 import type { SpoilCounts } from './expedition.ts'
 import { openingIds, suggestedIds, termsFor } from './seven-ranks.ts'
-import { canEquip, draw, emptyStock, retireRemovedArts, type Kind, type Stock } from './training.ts'
+import { canEquip, draw, emptyStock, mergeAssaultTraits, retireRemovedArts, type Kind, type Stock } from './training.ts'
 import { baseSkills, makeSevenState, sevenOfficers, validSevenLoadout } from './seven-abilities.ts'
 import type { SevenLoadout } from './seven-abilities.ts'
 import { beginSevenTurn, prepareSevenUnit } from './seven-combat.ts'
@@ -45,6 +45,12 @@ export function clearScore(battle: Battle, stage: Stage) {
     total: clearPoints.base + soldierPoints + officerPoints + turnPoints }
 }
 
+export function expeditionReward(battle: Battle, baseReward: number) {
+  const politics = battle.units.filter(unit => unit.side === 'ally' && !unit.guest)
+    .reduce((total, unit) => total + battleAttributes(unit)[3], 0)
+  return Math.floor(baseReward * (1 + politics / 2000))
+}
+
 export function settleClear(state: Campaign, data: CampaignData): Campaign {
   if (data.source !== 'jo' || state.battle?.result !== 'win' || state.clearResult) return state
   const current = state.progression ?? initialProgression
@@ -58,6 +64,7 @@ export function settleClear(state: Campaign, data: CampaignData): Campaign {
 
 export type Campaign = {
   initialTroops?: number
+  researchTree?: boolean
   troopRulesVersion?: 2
   troopCapacityBase?: number
   stock?: Stock
@@ -81,6 +88,7 @@ export type Campaign = {
   captain: string | null
   lineup: string[]
   gold: number
+  lastClearReward?: number
   inventory: Record<ItemId, number>
   treasures: string[]
   equipment: Record<string, string>
@@ -113,7 +121,7 @@ export function createCampaign(expedition = false): Campaign {
   return {
     phase: 'draft', progression: { ...initialProgression }, troopSizeVersion: 1, stage: 1, roster: [], captain: null, lineup: [], gold: 0,
     inventory: { salve: expedition ? 0 : 1, tonic: expedition ? 0 : 1 }, treasures: [], equipment: {},
-    ...(expedition && { stock: emptyStock(), troopAssignments: {}, troopRulesVersion: 2, troopCapacityBase: DEFAULT_ASSIGNMENT }),
+    ...(expedition && { researchTree: true, stock: emptyStock(), troopAssignments: {}, troopRulesVersion: 2, troopCapacityBase: DEFAULT_ASSIGNMENT }),
     offers: { officers: [], treasures: [] }, battle: null,
   }
 }
@@ -273,11 +281,14 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
         const lost = losses - (state.troopLosses ?? 0)
         settled.troopLosses = losses - medicReturn(lost, state.research?.medic)
       }
+      const baseReward = data.stages[state.stage - 1].reward
+      const reward = data.expedition ? expeditionReward(state.battle, baseReward) : baseReward
+      settled.lastClearReward = reward
       if (data.expedition && state.stage === STAGE_COUNT) {
-        return { ...settled, phase: 'complete', battle: null, gold: state.gold + data.stages[state.stage - 1].reward }
+        return { ...settled, phase: 'complete', battle: null, gold: state.gold + reward }
       }
       return {
-        ...settled, phase: 'camp', battle: null, gold: state.gold + data.stages[state.stage - 1].reward,
+        ...settled, phase: 'camp', battle: null, gold: state.gold + reward,
         offers: {
           officers: sample(officers.filter(({ id }) => !state.roster.includes(id) && (data.source === 'web' || data.officers[id]))
             .map(({ id }) => id), action.rolls.slice(0, 5)),
@@ -288,9 +299,10 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
     case 'research': {
       const id = action.id
       if (!data.expedition || state.phase !== 'camp' || !Object.hasOwn(studies, id)) return state
+      if (tiers.findIndex(tier => tier.ids.includes(id)) > unlockedTier(state.research)) return state
       const level = state.research?.[id] ?? 0
       const cost = studyCost(id, level)
-      if (level >= studies[id].max || state.gold < cost || (id === 'capacity' && troopCapacity(state) >= 10000)) return state
+      if (level >= studies[id].max || state.gold < cost || ((id === 'capacity' || id === 'capacityII') && level > 0 && troopCapacity(state) >= 10000)) return state
       return { ...state, gold: state.gold - cost, research: { ...state.research, [id]: level + 1 } }
     }
     case 'recruitTroops': {
@@ -414,10 +426,14 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
           save.gold += removeRetiredStudies(save.research)
           removeRetiredStudies(save.battle?.research)
           removeRetiredStudies(save.battle?.enemyResearch)
-          if (save.research?.morale === 6) {
-            save.research.morale = studies.morale.max
-            save.gold += studyCost('morale', 5)
-            if (save.battle?.research) save.battle.research.morale = studies.morale.max
+          if (!save.researchTree) {
+            for (const research of [save.research, save.battle?.research]) {
+              if (!research?.capacity) continue
+              const levels = Math.ceil(research.capacity / 4)
+              research.capacity = Math.min(5, levels)
+              if (levels > 5) research.capacityII = levels - 5
+            }
+            save.researchTree = true
           }
           // Preserve existing troops on migration; only new expeditions start at 1,000 per officer.
           const legacy = save.troopRulesVersion !== 2
@@ -473,6 +489,7 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
           }
           // Credit explicitly saved equipment once. Keep an ongoing pre-rank battle intact.
           retireRemovedArts(save)
+          mergeAssaultTraits(save)
           const migrateStock = !save.stock
           save.stock ??= emptyStock()
           for (const id of save.roster) {
@@ -505,6 +522,8 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
               }
               unit.seven!.ranked = true
               const fixedArt = baseSkills(unit.name).artId
+              const fixedTrait = baseSkills(unit.name).traitId
+              unit.seven!.loadout.traits = unit.seven!.loadout.traits.map(id => id === fixedTrait ? null : id) as SevenLoadout['traits']
               unit.seven!.loadout.arts = unit.seven!.loadout.arts.map(id => id === fixedArt ? null : id) as SevenLoadout['arts']
             }
             resumeInitiativeBattle(save.battle)

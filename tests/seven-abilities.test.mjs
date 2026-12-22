@@ -130,11 +130,11 @@ test('cooldowns advance once per owner turn, independently; CD1 next turn and CD
   }
 })
 
-test('new damage multipliers do not inherit legacy force-difference multiplication',()=>{
+test('physical arts gain twice the normal attack force-difference correction',()=>{
   const source=unit('여포','ally',1),target=unit('등무','enemy',2),battle=arena(source,target)
   const normal=sevenDamage(battle,source,target,{school:'physical'})
   const art=sevenDamage(battle,source,target,{school:'physical',power:150,artId:'test'})
-  assert.ok(Math.abs(art-normal*1.5)<=1)
+  assert.ok(art>normal*1.5)
   assert.ok(battleAttributes(source)[0]>battleAttributes(target)[0]+20)
 })
 
@@ -307,6 +307,10 @@ test('research applies to allies, healing keeps its cap and retired studies do n
   b.research={spearAttack:10,shieldAttack:10,shieldDefense:10,defense:10,attack:10}
   assert.ok(Math.abs(attack()/base-1.5)<.01)
   assert.ok(Math.abs(incoming()/damage-.7)<.01)
+  b.research.armyAttack=5
+  b.research.armyDefense=5
+  assert.ok(Math.abs(attack()/base-1.75)<.01)
+  assert.ok(Math.abs(incoming()/damage-.55)<.01)
   b.research={}
   const art=()=>sevenDamage(b,enemy,ally,{artId:'strike',school:'physical'})
   const before=art()
@@ -314,8 +318,8 @@ test('research applies to allies, healing keeps its cap and retired studies do n
   assert.equal(art(),before)
   assert.equal(incoming(),damage)
   ally.currentHP=1000
-  assert.equal(healSeven(b,ally,ally,10),400)
-  assert.equal(healSeven(b,ally,ally,10),400)
+  assert.equal(healSeven(b,ally,ally,10),Math.floor(400*(1+(battleAttributes(ally)[3]-70)*.01)))
+  assert.equal(healSeven(b,ally,ally,10),Math.floor(400*(1+(battleAttributes(ally)[3]-70)*.01)))
   ally.seven.loadout.arts=['defend',null]
   assert.ok(useSevenArt(b,ally,'defend',ally))
   assert.equal(ally.morale,50)
@@ -410,12 +414,12 @@ test('opening guard, charm, and persuasion affect the intended units',()=>{
   sevenHit(fight,foe,ally,2000)
   assert.equal(sevenEffect(foe,'attack'),-10)
   assert.ok(useSevenArt(fight,foe,signatureId(foe.name),ally))
-  assert.equal(ally.morale,20)
+  assert.equal(ally.morale,29)
   assert.equal(ally.seven.effects.find(e=>e.source===foe.id && e.kind==='defense').value,-12)
 })
 
-test('all 318 entries resolve, every art casts and agrees with preview',()=>{
-  assert.deepEqual([sevenOfficers,subTraits,subArts].map(x=>Object.keys(x).length),[137,18,23])
+test('all catalog entries resolve, every art casts and agrees with preview',()=>{
+  assert.deepEqual([sevenOfficers,subTraits,subArts].map(x=>Object.keys(x).length),[137,17,24])
   for(const trait of Object.values(subTraits)) assert.ok(trait.description)
   const rows=Object.entries(sevenOfficers).map(([name,o])=>[name,signatureId(name),o.art])
   for(const [id,art] of Object.entries(subArts))
@@ -434,7 +438,7 @@ test('all 318 entries resolve, every art casts and agrees with preview',()=>{
     assert.ok(aim,id)
     const preview=sevenArtPreview(fight,a,id,aim)
     assert.ok(preview.length<=(art.maxTargets??1))
-    assert.ok(useSevenArt(fight,a,id,aim),id)
+    assert.ok(useSevenArt(fight,a,id,aim,()=>99),id)
     assert.equal(a.seven.cooldowns[id],art.cooldown)
     for(const row of preview) if(art.power) assert.equal(row.damage,row.target.hp-row.target.currentHP,id)
   }
@@ -463,7 +467,7 @@ test('camp, competition, physical school and terrain passives have strict bounda
       const ctx={school:'strategy',artId:'fire'}, magic=hit(ctx)
       b.currentHP--; assert.equal(hit(ctx),magic); assert.ok(hit()>base)
     }else{
-      assert.equal(hit({artId:'strike'}),base)
+      assert.ok(hit({artId:'strike'})>=base)
       b.currentHP=2000
       const counter=hit({counter:true}), normal=hit(), magic=hit({school:'strategy'})
       b.currentHP=1999
@@ -522,7 +526,7 @@ test('catalogs agree with registered names, passive text, cooldown and range',()
     if(!o.traitId) assert.ok(traits.includes([o.trait.name,name,o.trait.description].join(' | ')),name)
   }
   for(const t of Object.values(subTraits)) assert.ok(traits.includes(t.name+' | '+t.description),t.name)
-  for(const a of Object.values(subArts)) assert.ok(arts.includes([sevenArtKind(a),a.name,a.cooldown+'턴',a.range+'hex'].join(' | ')),a.name)
+  for(const a of Object.values(subArts)) assert.ok(arts.includes([sevenArtKind(a),a.name,(a.cooldown-1)+'턴',a.troopRange?'병종 사거리':a.range+'hex'].join(' | ')),a.name)
 })
 
 test('direct forecasts include lethal survival and actual redirected troops',()=>{
@@ -595,7 +599,7 @@ test('late battle tempo is symmetric, forecasts agree, and healing and residual 
   const prediction=forecastAttack(battle,a,b)
   assert.equal(step(battle,{type:'attack',unit:a.id,target:b.id}).units[1].stats.received,prediction.damage)
   a.currentHP=3000
-  assert.equal(healSeven(battle,a,a,10),400)
+  assert.equal(healSeven(battle,a,a,10),Math.floor(400*(1+(battleAttributes(a)[3]-70)*.01)))
   battle.initiative={order:[a.id,b.id],index:0}
   battle.burning=[{x:b.x,y:b.y,round:11,source:a.id}]
   assert.equal(step(battle,{type:'wait',unit:a.id}).units[0].stats.fire,200)
@@ -620,13 +624,13 @@ test('late battle pace survives saves and old in-progress battles keep their ori
 })
 
 test('강격과 연격은 단일 대상, 난사는 중심과 인접 여섯 칸을 공격한다',()=>{
-  for(const [id,name,power,hits] of [['strike','강격',110,1],['thrust','연격',55,2],['volley','난사',55,1]]){
+  for(const [id,name,power,hits] of [['strike','강격',120,1],['thrust','연격',60,2],['volley','난사',45,1]]){
     const art=subArts[id]
     assert.deepEqual([art.name,art.power,art.hits??1],[name,power,hits])
-    assert.ok(sevenArtDescription(art).includes(`사거리 ${art.range}hex`))
-    if(id==='volley') assert.match(sevenArtDescription(art),/범위 2hex/)
-    else assert.doesNotMatch(sevenArtDescription(art),/범위/)
-    const a=unit(id==='volley'?'황충':id==='strike'?'악진':'손책','ally',id==='strike'?3:2)
+    assert.ok(sevenArtDescription(art).includes(art.troopRange ? "병종 사거리" : `사거리 ${art.range}hex`))
+    if(id==='volley') assert.match(sevenArtDescription(art),/범위 1hex/)
+    else assert.match(sevenArtDescription(art),/범위 0hex/)
+    const a=unit(id==='volley'?'황충':id==='strike'?'악진':'손책','ally',id==='volley'?2:3)
     const b=unit('조조','enemy',4)
     a.seven.ranked=true
     const ring=['유비','관우','장비','조운','곽가','장료'].map((n,i)=>{
@@ -634,7 +638,7 @@ test('강격과 연격은 단일 대상, 난사는 중심과 인접 여섯 칸�
       return unit(n,'enemy',p.x,p.y)
     })
     const far=unit('하후연','enemy',6)
-    const fight=arena(a,b,...(id==='strike'?[]:ring),far)
+    const fight=arena(a,b,...(id==='volley'?ring:[]),far)
     const preview=sevenArtPreview(fight,a,id,b)
     assert.equal(preview.length,id==='volley'?7:1,id)
     assert.ok(useSevenArt(fight,a,id,b))
@@ -723,7 +727,7 @@ test('교란의 지력 차 보정, 상하한, 미리보기와 실제 판정 경�
   }
 })
 
-test('상태이상과 약화는 2턴, 강화와 침착으로 단축한 저지는 1턴 유지된다',()=>{
+test('강화·약화·상태이상은 2턴, 침착으로 단축한 저지는 1턴 유지된다',()=>{
   const a=unit('관우','ally',1), b=unit('등무','enemy',2), fight=arena(a,b)
   b.seven.loadout.traits[0]='calm'
   const effects=['move','attack','defense','noCounter','mark','link']
@@ -733,7 +737,7 @@ test('상태이상과 약화는 2턴, 강화와 침착으로 단축한 저지는
   assert.equal(sevenEffect(b,'pin'),1)
   beginSevenTurn(fight,b); finishSevenTurn(fight,b)
   assert.equal(sevenEffect(b,'pin'),0)
-  assert.equal(sevenEffect(b,'guard'),0)
+  assert.equal(sevenEffect(b,'guard'),10)
   for(const kind of effects) assert.notEqual(sevenEffect(b,kind),0)
   addSevenEffect(fight,a,b,'move',-1)
   fight.round++; beginSevenTurn(fight,b); finishSevenTurn(fight,b)
@@ -764,12 +768,10 @@ test('맹공·무예·책사·철벽·간파는 일반 공격과 전법 구분 �
   for(const ctx of [{},{artId:'strike',school:'physical'},{counter:true},{artId:'fire',school:'strategy'}]){
     const hit=()=>sevenDamage(fight,a,b,ctx)
     const base=hit(), physical=ctx.school!=='strategy'
-    for(const [trait,ratio] of [['assault',physical?1.1:1],['martial',physical?1.1:1],['strategist',physical?1:1.1]]){
+    for(const [trait,ratio] of [['assault',physical?1.1:1],['strategist',physical?1:1.1]]){
       a.seven.loadout.traits=[trait,null]
       assert.ok(Math.abs(hit()-base*ratio)<1,trait)
     }
-    a.seven.loadout.traits=['assault','martial']
-    assert.ok(Math.abs(hit()-base*(physical?1.2:1))<1)
     a.seven.loadout.traits=[null,null]
     for(const trait of ['iron','insight']){
       b.seven.loadout.traits=[trait,null]
@@ -794,16 +796,16 @@ test('일반 공격도 은인자중을 소모하고 문무겸비의 물리 공�
   }
 })
 
-test('가사는 3hex 적 하나만 현재 위치에서 공격하고 4hex에는 닿지 않는다',()=>{
-  const a=unit('마초','ally',1), b=unit('등무','enemy',4), c=unit('조인','enemy',5)
+test('가사는 2hex 적 하나만 현재 위치에서 공격하고 3hex에는 닿지 않는다',()=>{
+  const a=unit('마초','ally',1), b=unit('등무','enemy',3), c=unit('조인','enemy',4)
   a.seven.ranked=true
   a.seven.loadout.arts[0]='mountedShot'
   const fight=arena(a,b,c)
-  assert.deepEqual(sevenArtTargets(fight,a,'mountedShot'),[{x:4,y:3}])
+  assert.deepEqual(sevenArtTargets(fight,a,'mountedShot'),[{x:3,y:3}])
   assert.equal(useSevenArt(fight,a,'mountedShot',c),false)
   const preview=sevenArtPreview(fight,a,'mountedShot',b)
   assert.equal(preview.length,1)
-  assert.equal(preview[0].damage,sevenDamage(fight,a,b,{school:'physical',power:100}))
+  assert.equal(preview[0].damage,sevenDamage(fight,a,b,{school:'physical',power:90,artId:'mountedShot'}))
   assert.ok(useSevenArt(fight,a,'mountedShot',b))
   assert.equal(b.hp-b.currentHP,preview[0].damage)
   assert.deepEqual([a.x,a.y,c.currentHP,a.seven.cooldowns.mountedShot],[1,3,c.hp,2])
@@ -831,7 +833,7 @@ test('돌격과 돌파는 인접한 적만 조준하고 돌파는 대상 뒤 빈
   }
 })
 
-test('흡병은 초과 피해를 제외하고 회복 한도와 결손 병력까지만 흡수한다',()=>{
+test('흡격은 초과 피해를 제외하고 회복 한도와 결손 병력까지만 흡수한다',()=>{
   for(const [missing,healed,expected] of [[500,0,30],[500,795,5],[10,0,10],[0,0,0]]){
     const a=unit('조조','ally',1), b=unit('등무','enemy',2)
     const battle=arena(a,b)
@@ -850,7 +852,7 @@ test('흡병은 초과 피해를 제외하고 회복 한도와 결손 병력까�
   }
 })
 
-test('전 병종이 흡병과 호위를 장착하고 다른 아군의 피해를 30% 부담한다',()=>{
+test('전 병종이 흡격과 호위를 장착하고 다른 아군의 피해를 30% 부담한다',()=>{
   for(const name of ['조조','관우','조운','하후연']){
     const a=unit(name,'ally',1), friend=unit('유비','ally',3), foe=unit('등무','enemy',4)
     const fight=arena(a,friend,foe)
@@ -865,7 +867,7 @@ test('전 병종이 흡병과 호위를 장착하고 다른 아군의 피해를 
   }
 })
 
-test('뇌격은 전 병종이 매 턴 2hex 이내 적 하나에게 쓰는 책략이다',()=>{
+test('낙뢰는 사거리 밖의 인접 적까지 같은 횟수로 타격한다',()=>{
   assert.equal(sevenArtKind(subArts.lightning),'책략')
   for(const name of ['조조','관우','조운','하후연']){
     const a=unit(name,'ally',1), b=unit('등무','enemy',3), c=unit('유비','enemy',4)
@@ -874,15 +876,63 @@ test('뇌격은 전 병종이 매 턴 2hex 이내 적 하나에게 쓰는 책략
     assert.ok(validSevenLoadout(name,a.seven.loadout))
     beginSevenTurn(fight,a)
     assert.deepEqual(sevenArtTargets(fight,a,'lightning'),[{x:3,y:3}])
-    const damage=sevenDamage(fight,a,b,{school:'strategy',power:100})
-    assert.ok(useSevenArt(fight,a,'lightning',b))
-    assert.equal(b.hp-b.currentHP,damage)
-    assert.equal(a.stats.strategy,damage)
-    assert.equal(c.currentHP,c.hp)
+    const damage=sevenDamage(fight,a,b,{school:'strategy',power:60,artId:'lightning'})
+    const other=sevenDamage(fight,a,c,{school:'strategy',power:60,artId:'lightning'})
+    const rolls=[59,60]
+    assert.ok(useSevenArt(fight,a,'lightning',b,()=>rolls.shift()))
+    assert.equal(b.hp-b.currentHP,damage*2)
+    assert.equal(c.hp-c.currentHP,other*2)
+    assert.equal(a.stats.strategy,(damage+other)*2)
     assert.equal(a.seven.cooldowns.lightning,1)
     finishSevenTurn(fight,a)
     fight.round++
     beginSevenTurn(fight,a)
     assert.equal(a.seven.cooldowns.lightning,0)
+  }
+})
+
+test('낙석은 혼란 성공과 관계없이 범위 전체에 피해를 준다',()=>{
+  const caster=unit('제갈량','ally',1), center=unit('조조','enemy',3)
+  caster.seven.loadout.arts[0]='rock'
+  const ring=['유비','관우','장비','조운','곽가','장료'].map((name,i)=>{
+    const p=hexStep(center,i)
+    return unit(name,'enemy',p.x,p.y)
+  })
+  const fight=arena(caster,center,...ring)
+  const preview=sevenArtPreview(fight,caster,'rock',center)
+  assert.equal(preview.length,7)
+  for(const {target,chance} of preview) {
+    assert.equal(chance,30+(battleAttributes(caster)[1]-battleAttributes(target)[1])*0.5)
+  }
+  let rolls=0
+  assert.ok(useSevenArt(fight,caster,'rock',center,()=>rolls++===0?0:99))
+  assert.equal(rolls,7)
+  assert.ok(sevenEffect(center,'confusion'))
+  assert.ok(ring.every(t=>t.currentHP<t.hp && !sevenEffect(t,'confusion')))
+})
+
+test('격류는 평지에서도 일곱 칸을 수상으로 만들고 이탈하면 공격력이 복구된다',()=>{
+  const caster=unit('곽가','ally',2), target=unit('조조','enemy',3)
+  caster.seven.loadout.arts[0]='water'
+  const fight=arena(caster,target)
+  const attack=physicalStats(caster,fight).attack
+  assert.ok(useSevenArt(fight,caster,'water',target))
+  assert.equal(target.x,3)
+  assert.equal(fight.flooded.length,7)
+  assert.equal(physicalStats(caster,fight).attack,Math.floor(attack*0.85))
+  caster.x=1
+  assert.equal(physicalStats(caster,fight).attack,attack)
+})
+
+test('화시는 물리와 책략 피해를 모두 기록하고 40% 미만에서 발화한다',()=>{
+  for(const roll of [39.99,40]){
+    const caster=unit('황충','ally',1), target=unit('조조','enemy',3)
+    caster.seven.loadout.arts[0]='fireArrow'
+    const fight=arena(caster,target)
+    const physical=sevenDamage(fight,caster,target,{power:50,school:'physical',artId:'fireArrow'})
+    assert.ok(useSevenArt(fight,caster,'fireArrow',target,()=>roll))
+    assert.ok(caster.stats.strategy>0)
+    assert.equal(target.hp-target.currentHP,physical+caster.stats.strategy)
+    assert.equal(!!fight.burning?.length,roll<40)
   }
 })

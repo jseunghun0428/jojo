@@ -9,6 +9,23 @@ export const costs = { traits: 50, arts: 80 }
 export const drawPrice = (kind: Kind, n: number) => costs[kind] * (n === 10 ? 9 : n)
 export const emptyStock = (): Stock => ({ traits: {}, arts: {} })
 
+export function mergeAssaultTraits(save: Campaign) {
+  if (save.stock?.traits.martial) {
+    save.stock.traits.assault = (save.stock.traits.assault ?? 0) + save.stock.traits.martial
+  }
+  if (save.stock) delete save.stock.traits.martial
+  const merge = (slots: SevenLoadout | undefined) => {
+    if (!Array.isArray(slots?.traits)) return
+    slots.traits = slots.traits.map(id => id === 'martial' ? 'assault' : id) as SevenLoadout['traits']
+    if (slots.traits[0] === 'assault' && slots.traits[1] === 'assault') slots.traits[1] = null
+  }
+  for (const slots of Object.values(save.abilityLoadouts ?? {})) merge(slots)
+  for (const unit of save.battle?.units ?? []) merge(unit.seven?.loadout)
+  if (save.lastDraw?.kind === 'traits') {
+    save.lastDraw.ids = save.lastDraw.ids.map(id => id === 'martial' ? 'assault' : id)
+  }
+}
+
 // Only the parsed expedition save is modified. Stock already counts equipped copies.
 export function retireRemovedArts(save: Campaign) {
   const retired = new Set(['ambush', 'deceive'])

@@ -140,6 +140,7 @@ type MapProps = {
   moves?: Set<string>
   range?: Set<string>
   affected?: Set<string>
+  flooded?: readonly Point[]
   burning?: readonly Point[]
   extinguishedTerrain?: readonly string[]
   path?: Point[]
@@ -458,6 +459,7 @@ export default function BattleMap(props: MapProps) {
               const hp = new Map<string, number>()
               const receivingImpacts = new Map<string, BattleHit>()
               let march: { unit: string; start: Point; end: Point; cell: Point; progress: number } | undefined
+              const floodedCells = new Set(current.current.flooded?.map(key))
               const burningCells = new Set(burning?.map(key))
               let visibleImpact: { impact: BattleImpact; time: number } | undefined
               let remaining = events === previousEvents ? elapsed : 0
@@ -600,6 +602,7 @@ export default function BattleMap(props: MapProps) {
                 } else if (fire) {
                   fillCell(terrainGraphics, point, 0xe85e24, 0.45)
                 }
+                if (floodedCells.has(location)) fillCell(terrainGraphics, point, 0x168ce2, 0.48)
                 if (range?.has(location)) {
                   fillCell(graphics, point, 0xf18767, 0.24, 1)
                   outlineCell(graphics, point, 0xf79d80, 1, 0.65, 3)

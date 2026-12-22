@@ -124,3 +124,10 @@
 }
 [data-seven] .board-viewport { position:relative; }
 [data-seven] .board-viewport .sr-only { top:0; left:0; }
+
+.study-tier h3 { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; color:#ffe2a6; font-size:1rem; }
+.study-tier h3 small { font-weight:400; color:#dec496; }
+.study-tier + .study-tier { border-top:1px solid #796343; padding-top:6px; }
+.study-tier[data-locked=true] { filter:saturate(.25); }
+.study-tier .study-list { grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); }
+.study-tier .study-list p { margin:0; }

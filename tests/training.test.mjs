@@ -139,7 +139,7 @@ test('연격은 전 병종 공용이고 가사는 기병 전용이다',()=>{
   const arts=Object.values(subArts)
   assert.equal(arts.filter(a=>!a.troop).length,15)
   for(const troop of ['shield','spear','cavalry','crossbow']){
-    assert.equal(arts.filter(a=>a.troop===troop).length,troop==='cavalry'?3:troop==='shield'?1:2)
+    assert.equal(arts.filter(a=>a.troop===troop).length,troop==='shield'?1:troop==='spear'?2:3)
     assert.equal(validSevenLoadout(Object.keys(sevenOfficers).find(n=>sevenOfficers[n].troop===troop),
       {...emptySlots(),arts:['mountedShot',null]}),troop==='cavalry')
     const name=Object.keys(sevenOfficers).find(n=>sevenOfficers[n].troop===troop && baseSkills(n).artId!=='thrust')

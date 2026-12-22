@@ -72,6 +72,7 @@ export type Battle = {
   pendingMove?: { unit: string; origin: Point; facing?: Facing; previousCell?: Point }
   reinforcements?: Unit[]
   objectives?: string[]
+  flooded?: (Point & { round: number })[]
   burning?: (Point & { round: number; source?: string })[]
   extinguishedTerrain?: string[]
   terrainNames?: string[]
@@ -379,8 +380,8 @@ export function extinguishCells(battle: Battle, unit: Unit): Point[] {
 
 const standardTroopRole = { infantry: 'lightInfantry', cavalry: 'lightCavalry', ranged: 'crossbowman' } as const
 
-export function physicalStats(unit: Unit) {
-  if (unit.seven) return sevenPhysicalStats(unit)
+export function physicalStats(unit: Unit, battle?: Battle) {
+  if (unit.seven) return sevenPhysicalStats(unit,battle)
   const [, , leadership] = battleAttributes(unit)
   const troop = unit.afloat ? 'ranged' : unit.troopClass ?? troopClassFor(unit.role, unit.jo?.classId)
   const role = unit.morale !== undefined && !unit.afloat && (expeditionTroopFor(unit.role) === 'infantry' || expeditionTroopFor(unit.role) === 'shield')
@@ -952,6 +953,7 @@ function enemyTurn(battle: Battle, roll: () => number) {
 
 function nextDay(battle: Battle) {
   battle.round++
+  if (battle.flooded) battle.flooded = battle.flooded.filter(tile => battle.round < tile.round + 2)
   if (battle.burning) battle.burning = battle.burning.filter((tile) => battle.round < tile.round + 2)
   for (const unit of battle.units) {
     unit.moved = false

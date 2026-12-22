@@ -21,9 +21,7 @@ export const sevenClasses = {
 export type SevenClass = keyof typeof sevenClasses
 export type SevenLoadout = { traits: [string | null, string | null]; arts: [string | null, string | null] }
 export type SevenEffectKind = 'attack' | 'defense' | 'guard' | 'move' | 'pin' | 'immune' | 'counter' | 'confusion' | 'noCounter' | 'mark' | 'link' | 'protect'
-export function sevenEffectDuration(kind: SevenEffectKind, value: number) {
-  return value < 0 || ['pin','confusion','noCounter','mark','link'].includes(kind) ? 2 : 1
-}
+export const SEVEN_EFFECT_TURNS = 2
 export type SevenEffect = { kind: SevenEffectKind; value: number; until: number; source: string }
 export type SevenState = {
   ranked?: boolean
@@ -146,6 +144,7 @@ export type SevenArt = {
   heal?: number; drain?: number; morale?: number; selfMorale?: number; cleanse?: boolean; removeBuff?: boolean; fire?: boolean
   push?: boolean; movement?: 'approach' | 'through' | 'retreat' | 'rescue' | 'displace'; requirement?: 'forest' | 'water'
   pierce?: number; hits?: number; trap?: boolean; terrainBonus?: boolean; healthyBonus?: boolean; actedBonus?: boolean
+  troopRange?: boolean; extraHitChance?: number; flood?: boolean; strategyPower?: number; igniteChance?: number
   extinguish?: boolean; selfCleanse?: boolean; beforeDamage?: boolean
 }
 const templates: Record<string, Omit<SevenArt, 'name'>> = {
@@ -188,7 +187,6 @@ const templates: Record<string, Omit<SevenArt, 'name'>> = {
 
 export const subTraits: Record<string, Passive & { name: string }> = {
   assault: { name: '맹공', description: '물리 공격 피해 +10%.' },
-  martial: { name: '무예', description: '물리 공격 피해 +10%.' },
   strategist: { name: '책사', description: '책략 공격 피해 +10%.' },
   pursuit: { name: '추격', description: '병력 절반 이하인 적에게 피해 +15%.' },
   armorPierce: { name: '파갑', description: '대상의 방어력 10% 무시.' },
@@ -207,14 +205,14 @@ export const subTraits: Record<string, Passive & { name: string }> = {
   prepare: { name: '정비', description: '대기 시 다음 차례까지 받는 피해 10% 감소.' },
 }
 export const subArts: Record<string, SevenArt> = {
-  strike: { ...templates.quick, name: '강격', power: 110 },
-  convert: { ...templates.quick, name: '흡병', cooldown: 2, power: 90, drain: 30 },
+  strike: { ...templates.quick, name: '강격', troopRange: true, power: 120 },
+  convert: { ...templates.quick, name: '흡격', troopRange: true, cooldown: 2, power: 90, drain: 30 },
   escort: { ...templates.protect, name: '호위', cooldown: 1, selfEffects: undefined },
-  thrust: { ...templates.thrust, name: '연격', power: 55, hits: 2 },
-  lightning: { ...templates.strategy, name: '뇌격', cooldown: 1, power: 100 },
-  fire: { ...templates.fire, name: '열화', power: 100 },
-  rock: { ...templates.strategyArea, name: '낙석', power: 55, terrainBonus: true },
-  water: { ...templates.strategy, name: '격류', power: 110, requirement: 'water', push: true },
+  thrust: { ...templates.thrust, name: '연격', troopRange: true, power: 60, hits: 2 },
+  lightning: { ...templates.strategy, name: '낙뢰', cooldown: 1, power: 60, radius: 1, extraHitChance: 60 },
+  fire: { ...templates.fire, name: '열화', power: 100, radius: 1 },
+  rock: { ...templates.strategy, name: '낙석', power: 100, radius: 1, effects: { confusion: 1 } },
+  water: { ...templates.strategy, name: '격류', power: 100, radius: 1, flood: true },
   disrupt: { name: '교란', cooldown: 2, range: 2, target: 'enemy', effects: { confusion: 1 } },
   heal: { ...templates.heal, name: '치료', heal: 8, cleanse: false },
   calm: { ...templates.cleanse, name: '진정', effects: undefined },
@@ -223,13 +221,14 @@ export const subArts: Record<string, SevenArt> = {
   encourage: { ...templates.buff, name: '분발', effects: { attack: 15 } },
   extinguish: { name: '소화', cooldown: 1, range: 2, target: 'cell', extinguish: true },
   shieldWall: { ...templates.defendArea, name: '방패진', troop: 'shield' },
-  sweep: { ...templates.sweep, name: '횡격', power: 55, troop: 'spear' },
+  sweep: { ...templates.sweep, name: '횡격', power: 60, troop: 'spear' },
   spearWall: { ...templates.defend, name: '창벽', range: 0, troop: 'spear', effects: { guard: 15, counter: 20 } },
-  charge: { ...templates.quick, name: '돌격', power: 95, troop: 'cavalry' },
-  breakthrough: { ...templates.through, name: '돌파', range: 1, maxTargets: 1, power: 55, troop: 'cavalry' },
-  mountedShot: { ...templates.shoot, name: '가사', range: 3, cooldown: 2, troop: 'cavalry' },
+  charge: { ...templates.quick, name: '돌격', power: 110, troop: 'cavalry' },
+  breakthrough: { ...templates.through, name: '돌파', range: 1, maxTargets: 1, power: 75, troop: 'cavalry' },
+  mountedShot: { ...templates.shoot, name: '가사', range: 2, cooldown: 2, power: 90, troop: 'cavalry' },
   longShot: { ...templates.longShot, name: '원사', cooldown: 1, power: 95, pierce: undefined, troop: 'crossbow' },
-  volley: { ...templates.volley, name: '난사', power: 55, maxTargets: 7, troop: 'crossbow' },
+  fireArrow: { ...templates.shoot, name: '화시', cooldown: 2, troop: 'crossbow', power: 50, strategyPower: 50, igniteChance: 40 },
+  volley: { ...templates.volley, name: '난사', power: 45, maxTargets: 7, troop: 'crossbow' },
 }
 
 export type SevenOfficer = { troop: SevenClass; trait: { name: string; rule: string }; art: SevenArt; stats?: readonly number[] }
@@ -376,7 +375,7 @@ const roster = `조조|shield|난세의 간웅|leader|패자의 군령|buffArea
 for (const row of roster.split('\n')) {
   const [name, troop, trait, rule, art, template, stats] = row.split('|')
   if (!passiveRules[rule] || !templates[template] || sevenOfficers[name]) throw new Error(`Invalid Seven officer: ${name}`)
-  sevenOfficers[name] = { troop: troop as SevenClass, trait: { name: trait, rule }, art: { ...templates[template], name: art }, stats: stats?.split(',').map(Number) }
+  sevenOfficers[name] = { troop: troop as SevenClass, trait: { name: '없음', rule: '' }, art: { ...templates[template], name: art }, stats: stats?.split(',').map(Number) }
 }
 const tune = (name: string, patch: Partial<SevenArt>) => Object.assign(sevenOfficers[name].art, patch)
 tune('만총', { effects: { guard: 18 } })
@@ -430,7 +429,7 @@ export const signatureId = (name: string) => 'signature:' + name
 export function sevenRoleFor(name: string): Role { return sevenClasses[sevenOfficers[name].troop].role }
 export const emptySlots = (): SevenLoadout => ({ traits: [null,null], arts: [null,null] })
 
-// Only traits can be unique. Every fixed art comes from the training pool.
+// A null trait leaves the first slot empty. Every fixed art comes from the training pool.
 // Officers without an override use their troop's shared pair.
 const fixed: Record<string, [trait: string | null, art: string]> = {
   조조: [null,'inspire'], 관우: [null,'strike'], 장비: [null,'sweep'], 조운: [null,'breakthrough'],
@@ -445,9 +444,9 @@ const fixed: Record<string, [trait: string | null, art: string]> = {
   진궁: [null,'longShot'], 저수: [null,'longShot'], 곽회: [null,'longShot'], 허유: [null,'longShot'],
   정원지: ['order','strike'], 등무: ['calm','defend'], 고승: ['prepare','encourage'],
   조인: ['iron','shieldWall'], 우금: ['order','defend'], 하후연: [null,'longShot'],
-  서황: ['martial','sweep'], 장합: ['haste','breakthrough'], 만총: ['aide','escort'],
+  서황: ['assault','sweep'], 장합: ['haste','breakthrough'], 만총: ['aide','escort'],
   주태: ['grit','strike'], 능통: ['assault','thrust'], 정봉: ['pursuit','volley'],
-  서성: ['insight','shieldWall'], 장임: ['martial','volley'], 노숙: ['medicine','heal'],
+  서성: ['insight','shieldWall'], 장임: ['assault','volley'], 노숙: ['medicine','heal'],
   서서: ['strategist','disrupt'], 조창: ['assault','charge'], 순유: ['strategist','rock'],
   정욱: ['strategist','fire'], 법정: ['insight','disrupt'], 초선: ['aide','inspire'],
   이전: ['aide','encourage'], 유엽: ['strategist','fire'], 악진: ['pursuit','strike'],
@@ -460,10 +459,10 @@ export function baseSkills(name: string) {
   const officer = sevenOfficers[name]
   const [traitId,artId] = fixed[name] ?? ({
     shield: ['iron','strike'], spear: ['assault','thrust'],
-    cavalry: ['haste','charge'], crossbow: ['martial','longShot'],
+    cavalry: ['haste','charge'], crossbow: ['assault','longShot'],
   } as const)[officer.troop]
   return { traitId, artId, trait: traitId ? subTraits[traitId] : {
-    name: officer.trait.name, description: passiveRules[officer.trait.rule].description,
+    name: '없음', description: '배정된 공용 특기 없음.',
   }, art: subArts[artId] }
 }
 export function hasTrait(name: string, state: SevenState, id: string) {
@@ -488,7 +487,7 @@ export function defaultSevenLoadout(name: string): SevenLoadout {
   if (signature.target === 'ally') return { traits: ['medicine', 'aide'], arts: ['heal', 'defend'] }
   if (signature.school === 'strategy') return { traits: ['strategist', 'haste'], arts: ['fire', 'disrupt'] }
   return {
-    traits: troop === 'shield' ? ['iron', 'aide'] : troop === 'crossbow' ? ['martial', 'haste'] : ['martial', 'insight'],
+    traits: troop === 'shield' ? ['iron', 'aide'] : troop === 'crossbow' ? ['assault', 'haste'] : ['assault', 'insight'],
     arts: troop === 'shield' ? ['strike', 'shieldWall'] : troop === 'spear' ? ['thrust', 'sweep']
       : troop === 'cavalry' ? ['charge', 'breakthrough'] : ['longShot', 'volley'],
   }
@@ -522,12 +521,15 @@ export function sevenArtKind(art: SevenArt): typeof sevenArtKinds[number] {
 export function sevenArtDescription(art: SevenArt) {
   const text: string[] = []
   if (art.power) text.push(`${art.school === 'strategy' ? '책략' : '물리'} ${art.power}%${art.hits ? ` ×${art.hits}` : ''}`)
-  if (art.radius && !art.shape && art.movement !== 'through') text.push(`범위 ${art.radius + 1}hex`)
+  if (art.extraHitChance) text.push(`1~3회 · 범위 전체 추가 타격 확률 ${art.extraHitChance}%`)
+  if (art.strategyPower) text.push(`+ 책략 ${art.strategyPower}% · 발화 ${art.igniteChance}%`)
+  if (art.flood) text.push('수상 2턴 · 해당 칸의 부대 공격력 -15%')
+  text.push(art.shape === 'fan' ? '범위 부채꼴' : `범위 ${art.extinguish ? 1 : art.radius ?? 0}hex`)
   if (art.maxTargets && art.maxTargets > 1) text.push(`최대 ${art.maxTargets}부대`)
   if (art.drain) text.push(`대상 실제 피해의 ${art.drain}% 병력 흡수 · 누적 회복 상한 20%`)
   if (art.heal) text.push(`출전 병력 ${art.heal}% 회복 · 누적 상한 20%`)
   const labels: Record<SevenEffectKind, string> = { attack: '공격', defense: '방어', guard: '피해 감소', move: '이동', pin: '저지', immune: '저지 면역', counter: '반격', confusion: '혼란', noCounter: '반격 봉쇄', mark: '아군 후속 피해', link: '연결 피해', protect: '피해 대신 부담' }
-  for (const [key, value] of Object.entries(art.effects ?? {})) text.push(key === 'confusion' ? '[혼란] 지력 차에 따라 10~90% · 다음 행동 2회 불가 · 반격 불가 · 방어력 -10%' : `${labels[key as SevenEffectKind]} ${value > 0 ? '+' : ''}${value}${key === 'move' ? '칸' : ['pin', 'immune', 'noCounter'].includes(key) ? '' : '%'}`)
+  for (const [key, value] of Object.entries(art.effects ?? {})) text.push(key === 'confusion' ? art.power ? '혼란 30% + 지력 차이 × 0.5%p' : '[혼란] 지력 차에 따라 10~90% · 다음 행동 2회 불가 · 반격 불가 · 방어력 -10%' : `${labels[key as SevenEffectKind]} ${value > 0 ? '+' : ''}${value}${key === 'move' ? '칸' : ['pin', 'immune', 'noCounter'].includes(key) ? '' : '%'}`)
   if (art.morale) text.push(`대상 사기 ${art.morale > 0 ? '+' : ''}${art.morale}`)
   if (art.selfMorale) text.push(`자신·인접 아군 사기 +${art.selfMorale}`)
   if (art.selfCleanse) text.push('자신의 약화·저지 해제')
@@ -545,8 +547,6 @@ export function sevenArtDescription(art: SevenArt) {
   if (art.trap) text.push('빈칸 함정 · 진입 시 저지 · 시전자당 1개')
   if (art.extinguish) text.push('주변 소화')
   if (art.selfEffects) text.push('자신에게 ' + Object.entries(art.selfEffects).map(([key, v]) => `${labels[key as SevenEffectKind]} ${v! > 0 ? '+' : ''}${v}%`).join(', '))
-  const durations = new Set([art.effects, art.selfEffects].flatMap(group =>
-    Object.entries(group ?? {}).map(([kind, value]) => sevenEffectDuration(kind as SevenEffectKind, value!))))
-  if (durations.size) text.push(durations.size > 1 ? '강화 1턴 · 상태이상 2턴' : durations.has(2) ? '기본 지속 2턴' : '지속 1턴')
-  return `[${sevenArtKind(art)}] 쿨타임 ${art.cooldown}턴 · 사거리 ${art.range}hex · ${text.join(' · ')}`
+  if (art.effects || art.selfEffects) text.push(`기본 지속 ${SEVEN_EFFECT_TURNS}턴`)
+  return `[${sevenArtKind(art)}] 쿨타임 ${art.cooldown - 1}턴 · 사거리 ${art.troopRange ? '병종 사거리' : art.range + 'hex'} · ${text.join(' · ')}`
 }

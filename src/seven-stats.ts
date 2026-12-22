@@ -20,5 +20,5 @@ export function contribution(s: SevenStats) {
   return s.dealt + 250*s.kills + 1.6*s.healed + 1.5*s.shared + .25*(s.received-s.shared)
 }
 export function medicReturn(lost: number, level = 0) {
-  return Math.floor(lost * level / 20)
+  return Math.floor(lost * level * 6 / 100)
 }
