@@ -658,21 +658,17 @@ export function assignedSkills(name: string): { traits: [string,string,string]; 
   const [trait2, trait3, art2, art3] = assignedExtras[name]
   return { traits: [trait, trait2, trait3], arts: [art, art2, art3] }
 }
-export function unlockedExtraSlots(stage: number, kind: keyof SevenLoadout = 'traits') {
-  if (kind === 'arts') return 2
-  return stage >= 31 ? 2 : stage >= 11 ? 1 : 0
-}
-export function assignedSlots(name: string, stage: number): SevenLoadout {
-  const assigned = assignedSkills(name), count = unlockedExtraSlots(stage)
+export function assignedSlots(name: string, _stage: number): SevenLoadout {
+  const assigned = assignedSkills(name)
   return {
-    traits: [count >= 1 ? assigned.traits[1] : null, count >= 2 ? assigned.traits[2] : null],
+    traits: [assigned.traits[1], assigned.traits[2]],
     arts: [assigned.arts[1], assigned.arts[2]],
   }
 }
 export function resolveSevenSlots(name: string, stage: number, overrides?: SevenLoadout): SevenLoadout {
   const slots = assignedSlots(name, stage), reserved = assignedSkills(name)
   for (const kind of ['traits','arts'] as const) {
-    for (let slot = 0; slot < unlockedExtraSlots(stage, kind); slot++) {
+    for (let slot = 0; slot < slots[kind].length; slot++) {
       const id = overrides?.[kind]?.[slot]
       if (!id || reserved[kind].includes(id) || slots[kind].includes(id)) continue
       const candidate = emptySlots()

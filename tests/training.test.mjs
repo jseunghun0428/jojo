@@ -38,7 +38,7 @@ test('등급 명단은 전체 장수를 한 번씩 포함하며 모든 장수에
     assert.deepEqual([gradeOf(name),b.trait.name,b.art.name],[grade,trait,art])
   }
 })
-test('all officers have three arts from the first stage, while traits unlock at 11 and 31',()=>{
+test('all 137 officers have three assigned traits and arts from the first stage in both factions',()=>{
   for(const name of Object.keys(sevenOfficers)){
     const b=baseSkills(name)
     assert.equal(b.trait.name,(b.traitId ? subTraits[b.traitId] : sevenOfficers[name].trait).name)
@@ -46,18 +46,19 @@ test('all officers have three arts from the first stage, while traits unlock at 
     assert.equal(b.art,subArts[b.artId])
     assert.equal(sevenArts(name,{ranked:true,loadout:emptySlots()})[0].id,b.artId)
     assert.ok(b.trait.name && b.art.name && (!b.art.troop || b.art.troop===sevenOfficers[name].troop),name)
+    assert.deepEqual(assignedSlots(name,1),{traits:assignedSkills(name).traits.slice(1),arts:assignedSkills(name).arts.slice(1)},name)
   }
   for(let n=1;n<=50;n++){
     const battle=act(n===1?start:{...camp,stage:n-1},{type:'deploy'}).battle
     for(const u of battle.units){
-      const count=n>=31?3:n>=11?2:1
       const arts=sevenArts(u.name,u.seven)
       assert.equal(new Set(arts.map(a=>a.id)).size,3)
       assert.equal(arts.length,3)
       const b=baseSkills(u.name)
       assert.equal(arts[0].art,b.art)
       assert.ok(validSevenLoadout(u.name,u.seven.loadout))
-      assert.equal(u.seven.loadout.traits.filter(Boolean).length,count-1)
+      assert.equal(u.seven.loadout.traits.filter(Boolean).length,2)
+      for(const trait of assignedSkills(u.name).traits) assert.ok(hasTrait(u.name,u.seven,trait),u.name)
       assert.deepEqual(u.seven.loadout,assignedSlots(u.name,n))
       if(b.traitId){
         assert.ok(hasTrait(u.name,u.seven,b.traitId))
@@ -77,7 +78,7 @@ test('draw is disabled for both ability kinds and previously owned copies can be
     }
   }
   const equip=(state,id,kind,key)=>act(state,{type:'abilityLoadout',id,loadout:{...emptySlots(),[kind]:[key,null]}})
-  assert.equal(equip(owned,'yeon','traits','assault'),owned)
+  assert.notEqual(equip(owned,'yeon','traits','assault'),owned)
   const initial=equip(owned,'yeon','arts','heal')
   assert.notEqual(initial,owned)
   assert.equal(available(initial,'arts','heal'),0)
@@ -157,30 +158,28 @@ test('137명 기본 능력 3종은 확정 배정표와 일치하고 병종 및 �
   assert.equal(names.size,137)
 })
 
-test('첫 전장 전법 슬롯과 10·30전 후 특기 슬롯 및 기존 사본 교체를 지원한다',()=>{
+test('첫 전장부터 특기·전법의 추가 슬롯을 기존 사본으로 교체하고 반환할 수 있다',()=>{
   const id='yeon',name=officerById[id].name
   const stock={traits:{assault:1,strategist:1,aide:1},arts:{heal:1,fire:1}}
   const custom={traits:['assault',null],arts:['heal',null]}
   const equip=(s,loadout)=>act(s,{type:'abilityLoadout',id,loadout})
-  const locked={...camp,stage:9,stock}
-  assert.equal(equip(locked,custom),locked)
-  const open={...locked,stage:10}
-  assert.equal(equip(open,{traits:[null,'assault'],arts:[null,'fire']}),open)
+  const open={...camp,stage:1,stock}
+  assert.notEqual(equip(open,{traits:[null,'assault'],arts:[null,'fire']}),open)
   assert.equal(equip(open,{traits:['aide',null],arts:[null,null]}),open)
   const equipped=equip(open,custom)
   assert.notEqual(equipped,open)
   assert.equal(available(equipped,'traits','assault'),0)
-  assert.deepEqual(act(equipped,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,{traits:custom.traits,arts:['heal',assignedSkills(name).arts[2]]})
+  assert.deepEqual(act(equipped,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,{traits:['assault',assignedSkills(name).traits[2]],arts:['heal',assignedSkills(name).arts[2]]})
   const returned=equip(equipped,emptySlots())
   assert.equal(available(returned,'traits','assault'),1)
   assert.equal(available(returned,'traits','strategist'),1)
-  assert.deepEqual(act(returned,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,assignedSlots(name,11))
+  assert.deepEqual(act(returned,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,assignedSlots(name,2))
   const thirty={...returned,stage:30}
   assert.deepEqual(act(thirty,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,assignedSlots(name,31))
   assert.notEqual(equip(thirty,{traits:[null,'assault'],arts:[null,'fire']}),thirty)
 })
 
-test('기존 잠긴 특기 사본은 보존하고 전법 사본은 즉시 활성화하며 반환도 가능하다',()=>{
+test('이전 잠긴 특기와 전법 사본도 즉시 활성화하고 반환할 수 있다',()=>{
   const id='yeon',name=officerById[id].name
   let raw
   globalThis.localStorage={getItem:()=>raw,setItem:(_,s)=>{raw=s}}
@@ -193,7 +192,7 @@ test('기존 잠긴 특기 사본은 보존하고 전법 사본은 즉시 활성
     assert.equal(available(restored,'traits','strategist'),1)
     assert.equal(available(restored,'traits','assault'),0)
     assert.deepEqual(restored.abilityLoadouts[id],{traits:[null,'assault'],arts:[null,'heal']})
-    assert.deepEqual(act(restored,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,{traits:[null,null],arts:[assignedSkills(name).arts[1],'heal']})
+    assert.deepEqual(act(restored,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,{traits:[assignedSkills(name).traits[1],'assault'],arts:[assignedSkills(name).arts[1],'heal']})
     const stage31=act({...restored,stage:30},{type:'deploy'})
     const unit=stage31.battle.units.find(u=>u.id===id)
     assert.deepEqual(unit.seven.loadout,{traits:[assignedSkills(name).traits[1],'assault'],arts:[assignedSkills(name).arts[1],'heal']})
@@ -204,6 +203,22 @@ test('기존 잠긴 특기 사본은 보존하고 전법 사본은 즉시 활성
     assert.equal(resumed.seven.cooldowns.heal,1)
     const released=act(restored,{type:'abilityLoadout',id,loadout:emptySlots()})
     assert.equal(available(released,'traits','assault'),1)
+  }finally{delete globalThis.localStorage}
+})
+
+test('첫 전장의 이전 전투 저장을 불러오면 양 진영의 미해금 특기가 기본 배정으로 복구된다',()=>{
+  let raw
+  globalThis.localStorage={getItem:()=>raw,setItem:(_,s)=>{raw=s}}
+  try {
+    const state=act(start,{type:'deploy'})
+    for(const unit of state.battle.units) unit.seven.loadout.traits=[null,null]
+    saveCampaign(state,'expedition')
+    const restored=loadCampaign('expedition')
+    assert.equal(restored.stage,1)
+    for(const unit of restored.battle.units) {
+      assert.deepEqual(unit.seven.loadout,assignedSlots(unit.name,1))
+      assert.ok(assignedSkills(unit.name).traits.every(trait=>hasTrait(unit.name,unit.seven,trait)))
+    }
   }finally{delete globalThis.localStorage}
 })
 
