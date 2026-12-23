@@ -411,10 +411,10 @@ function restoreExpeditionEnemies(battle: Battle, stage: Stage) {
   battle.log = battle.log.map(line => line.replace(/[가-힣]+병\d+/g, name => renamed.get(name) ?? name))
 }
 
-export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
+export function loadCampaign(source: keyof typeof saveKeys = 'web', strict = false): Campaign {
   try {
     const raw = localStorage.getItem(saveKeys[source])
-    if (raw) {
+    if (raw != null) {
       const save = JSON.parse(raw) as Campaign & { growth?: unknown; battle: (Battle & { experience?: unknown }) | null }
       if (['draft', 'battle', 'camp', 'complete'].includes(save.phase)
           && Number.isInteger(save.stage) && save.stage >= 1 && save.stage <= STAGE_COUNT
@@ -570,9 +570,10 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
         if (restored.phase === 'battle' && restored.battle?.grid === 'hex') resumeInitiativeBattle(restored.battle)
         return restored
       }
+      if (strict) throw new Error('Invalid campaign save')
     }
-  } catch {
-    // Storage can be disabled in private or restricted browsing.
+  } catch (error) {
+    if (strict) throw error
   }
   return createCampaign(source === 'expedition')
 }
@@ -580,7 +581,8 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web'): Campaign {
 export function saveCampaign(state: Campaign, source: keyof typeof saveKeys = 'web') {
   try {
     localStorage.setItem(saveKeys[source], JSON.stringify(state))
+    return true
   } catch {
-    // The running campaign still works when browser storage is unavailable.
+    return false
   }
 }

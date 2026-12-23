@@ -411,7 +411,7 @@ function hitRate(ratio: number) {
   return Math.max(30, Math.floor(90 * ratio))
 }
 
-function canCounter(defender: Unit, attacker: Unit, grid?: Grid) {
+export function canCounter(defender: Unit, attacker: Unit, grid?: Grid) {
   if (defender.seven && (sevenEffect(defender, 'noCounter') || sevenEffect(defender, 'confusion'))) return false
   return defender.confusedUntil === undefined && defender.currentHP > 0 && attacker.currentHP > 0 && withinRange(defender, attacker, false, grid)
 }

@@ -13,7 +13,7 @@ import type { CampaignData, JoProfile } from './jo-game.ts'
 import { createWebHexCampaign } from './hex-stages.ts'
 import { expeditionTroopClasses, expeditionTroopFor, roles, troopClasses, troopClassFor, troopSpecialtyNames } from './unit-classes.ts'
 import type { Role, TroopClass } from './unit-classes.ts'
-import { campaignReducer, draftCost, expeditionReward, initialProgression, loadCampaign, requiredShipIds, saveCampaign, settleClear } from './campaign.ts'
+import { campaignReducer, createCampaign, draftCost, expeditionReward, initialProgression, loadCampaign, requiredShipIds, saveCampaign, settleClear } from './campaign.ts'
 import type { Action, Campaign } from './campaign.ts'
 import { attackCells, attributesOf, battleAttributes, canAttack, controlStatus, deploymentPreviews, extinguishCells, extinguishChance, forecastAttack, initiativeQueue, isBurning, key, movementCost, movementLimit, movementPath, movesFor, physicalStats, playBattle, strategyPreviews, terrainAt, troopArtPreviews, unitAt, warArtArea, warArtCells, warArtEffect, warArtsFor } from './combat.ts'
 import type { Battle, BattleAction, Unit } from './combat.ts'
@@ -924,12 +924,30 @@ function TrialScreen({ initial, web, jo, entries, onExit }: { initial: CampaignD
 
 function CampaignScreen({ data, web, jo, entries, switchCampaign, toggleExpedition }: { data: CampaignData; web: CampaignData; jo?: CampaignData; entries: StageEntry[]; switchCampaign?: () => void; toggleExpedition: () => void }) {
   const saveSlot = data.expedition ? 'expedition' : data.source
-  const [state, dispatch] = useReducer((state: Campaign, action: Action) => campaignReducer(state, action, data), saveSlot, loadCampaign)
+  const [initial] = useState(() => {
+    try { return { state: loadCampaign(saveSlot, true), failed: false } }
+    catch { return { state: createCampaign(saveSlot === 'expedition'), failed: true } }
+  })
+  const [loadFailed, setLoadFailed] = useState(initial.failed)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const [state, dispatch] = useReducer((state: Campaign, action: Action) => campaignReducer(state, action, data), initial.state)
   const [view, setView] = useState<'title' | 'settings' | 'campaign' | 'trial'>('title')
   const hasProgress = state.phase !== 'draft' || state.roster.length > 0
   useEffect(() => {
-    if (view === 'campaign') saveCampaign(state, saveSlot)
-  }, [state, saveSlot, view])
+    if (view === 'campaign' && !loadFailed) setSaveFailed(!saveCampaign(state, saveSlot))
+  }, [state, saveSlot, view, loadFailed])
+
+  if (loadFailed) return <main className="title-screen">
+    <section className="panel title-panel">
+      <h1>원정 기록을 불러올 수 없습니다</h1>
+      <p role="alert">저장 기록은 보존됩니다. 브라우저 저장 공간을 확인한 뒤 다시 시도하세요.</p>
+      <button className="primary" onClick={() => location.reload()}>다시 불러오기</button>
+      <button className="secondary" onClick={() => {
+        if (!window.confirm('기존 저장 기록을 덮어쓰고 새 원정을 시작할까요?')) return
+        dispatch({ type: 'reset' }); setLoadFailed(false); setView('campaign')
+      }}>새 원정 시작</button>
+    </section>
+  </main>
 
   if (import.meta.env.DEV && view === 'trial') return <TrialScreen initial={data.expedition ? web : data} web={web} jo={jo} entries={entries} onExit={() => setView('title')} />
   if (data.expedition && view === 'title') return <ExpeditionTitle state={state} onStart={() => {
@@ -966,9 +984,10 @@ function CampaignScreen({ data, web, jo, entries, switchCampaign, toggleExpediti
       <div className="topbar-inner">
         <div className="brand"><span className="seal" aria-hidden="true">{data.expedition ? '七' : '鐵'}</span><strong>{data.expedition ? '칠령전기' : '철령전기'}</strong></div>
         <div className="header-meta"><span className="gold"><span aria-hidden="true">◈</span> {state.gold} G</span>
-          <button className="text-button" onClick={() => setView('title')}>대기 화면</button></div>
+          <button className="text-button" onClick={() => { if (!saveFailed || window.confirm('자동 저장에 실패했습니다. 대기 화면으로 이동할까요?')) setView('title') }}>대기 화면</button></div>
       </div>
     </header>
+    {saveFailed && <div role="alert" className="panel">자동 저장에 실패했습니다. 저장 공간을 확인하세요. <button onClick={() => setSaveFailed(!saveCampaign(state, saveSlot))}>저장 재시도</button></div>}
     <main className={state.phase === 'battle' ? 'battle-main' : undefined}>
       {(state.phase === 'camp' || state.phase === 'complete') && <div className="page-heading"><h1>{heading}</h1></div>}
       {state.phase === 'draft' && (state.draftConfirmed && state.captain

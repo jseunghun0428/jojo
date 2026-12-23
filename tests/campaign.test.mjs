@@ -822,3 +822,24 @@ test('ships require a crossing and training and naval arts follow water state', 
   assert.ok(warArtsFor(returned.units[0]).some(({ id }) => id === 'ramStrike'))
   assert.ok(!warArtsFor(returned.units[0]).some(({ id }) => id === 'navalFire'))
 })
+
+test('save failures are reported and strict recovery preserves unreadable records', t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  let raw = '{damaged'
+  let fail = true
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: () => raw,
+    setItem: (_, value) => { if (fail) throw new Error('QuotaExceededError'); raw = value },
+  } })
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage })
+  assert.throws(() => loadCampaign('web', true))
+  assert.equal(raw, '{damaged')
+  raw = ''
+  assert.throws(() => loadCampaign('web', true))
+  const campaign = createCampaign()
+  assert.equal(saveCampaign(campaign), false)
+  assert.equal(raw, '')
+  fail = false
+  assert.equal(saveCampaign(campaign), true)
+  assert.deepEqual(loadCampaign('web', true), campaign)
+})

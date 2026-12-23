@@ -5,9 +5,9 @@ import { hexStep } from '../src/grid.ts'
 import { officers } from '../src/data.ts'
 import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
-import { battleAttributes, forecastAttack, initiativeQueue, movementLimit, reachable, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
+import { battleAttributes, canCounter, forecastAttack, initiativeQueue, movementLimit, reachable, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
 import { baseSkills, defaultSevenLoadout, sevenArtDescription, sevenArtKind, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
-import { disruptionChance, addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, lateBattleMultiplier, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
+import { disruptionChance, addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, hasTroopAdvantage, lateBattleMultiplier, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
 
 const empty = () => ({ traits: [null,null], arts: [null,null] })
 function unit(name, side, x, y=3, hp=4000) {
@@ -918,5 +918,25 @@ test('화시는 물리와 책략 피해를 모두 기록하고 40% 미만에서 
     assert.ok(caster.stats.strategy>0)
     assert.equal(target.hp-target.currentHP,physical+caster.stats.strategy)
     assert.equal(!!fight.burning?.length,roll<40)
+  }
+})
+
+test('counter eligibility rejects confusion, suppression and defeated defenders', () => {
+  const a=unit('관우','ally',1), b=unit('조인','enemy',2), fight=arena(a,b)
+  b.done=true
+  assert.equal(canCounter(b,a,fight.grid),true)
+  for(const kind of ['confusion','noCounter']) {
+    addSevenEffect(fight,a,b,kind,1)
+    assert.equal(canCounter(b,a,fight.grid),false)
+    b.seven.effects=[]
+  }
+  b.currentHP=0
+  assert.equal(canCounter(b,a,fight.grid),false)
+})
+test('troop advantage uses the same four directed matchups for AI and damage', () => {
+  const types=['shield','crossbow','spear','cavalry']
+  const units=types.map((troop,i)=>unit(Object.keys(sevenOfficers).find(name=>sevenOfficers[name].troop===troop),'ally',i))
+  for(let i=0;i<units.length;i++) for(let j=0;j<units.length;j++) {
+    assert.equal(hasTroopAdvantage(units[i],units[j]),j===(i+1)%units.length)
   }
 })

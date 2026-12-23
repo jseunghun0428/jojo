@@ -1,6 +1,6 @@
 import { countUse, freshStats, trigger, type DamageType } from './seven-stats.ts'
 import type { Battle, Unit } from './combat.ts'
-import { canAttack, battleAttributes, facingBetween, movementCost, movementLimit, movementPath, reachable, unitAt } from './combat.ts'
+import { canAttack, canCounter, battleAttributes, facingBetween, movementCost, movementLimit, movementPath, reachable, unitAt } from './combat.ts'
 import { gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
 import type { Point } from './data.ts'
 import { SEVEN_EFFECT_TURNS, baseSkills, hasTrait, BASE_MORALE, moraleBand, makeSevenState, passiveRules, sevenArts, sevenClasses, sevenOfficers, sevenRoleFor } from './seven-abilities.ts'
@@ -24,6 +24,8 @@ const alive = (battle: Battle, side: Unit['side']) => battle.units.filter(u => u
 const commander = (battle: Battle, unit: Unit) => unit.side === 'ally' ? unit.captain
   : battle.objectives?.includes(unit.name) ?? battle.units.find(u => u.side === 'enemy')?.id === unit.id
 export const sevenTroop = (unit: Unit) => sevenOfficers[unit.name].troop
+const troopAdvantage = { cavalry: 'shield', shield: 'crossbow', crossbow: 'spear', spear: 'cavalry' } as const
+export const hasTroopAdvantage = (source: Unit, target: Unit) => troopAdvantage[sevenTroop(source)] === sevenTroop(target)
 export function sevenEffect(unit: Unit, kind: SevenEffectKind) {
   const values = unit.seven?.effects.filter(e => e.kind === kind).map(e => e.value) ?? []
   // Keep the penalty tied to confusion and use the strongest defense reduction.
@@ -202,9 +204,8 @@ export function sevenDamage(battle: Battle, source: Unit, target: Unit, context:
     ? Math.max(8,25+(sourceAttributes[1]-targetAttributes[1])*.25)
     : Math.max(1,25+Math.trunc((stats.attack-Math.floor(defense*(1-pierce/100)))/2)+forceDifference*(physicalArt ? .25 : .125))
   if(context.counter) base=Math.max(1,Math.floor(base*.75))
-  const advantage:Record<string,string>={cavalry:'shield',shield:'crossbow',crossbow:'spear',spear:'cavalry'}
   const counterBonus=context.counter ? sevenEffect(source,'counter') : 0
-  return Math.max(1,Math.floor(base*12*lateBattleMultiplier(battle)*(1+moraleBand(source.morale).dealt/100)*(context.power ?? 100)/100*(advantage[sevenTroop(source)]===sevenTroop(target) ? 1.2 : 1)
+  return Math.max(1,Math.floor(base*12*lateBattleMultiplier(battle)*(1+moraleBand(source.morale).dealt/100)*(context.power ?? 100)/100*(hasTroopAdvantage(source,target) ? 1.2 : 1)
     *(1+(outgoing(battle,source,target,context)+counterBonus)/100)*(1+Math.min(100,bonus)/100)*mitigation(battle,target,source,context)))
 }
 export function sevenMorale(battle: Battle, target: Unit, amount: number) {
@@ -651,17 +652,18 @@ export function sevenAIPlan(battle: Battle, unit: Unit): Plan | undefined {
     consider(approach-(path.length && d>range && battle.round<=3 ? risk(p)*100 : 0),{})
     function reward(t:Unit,damage:number) {
       const kill=damage>=t.currentHP
-      const matchup=troop==='spear' && sevenTroop(t)==='cavalry' || troop==='cavalry' && sevenTroop(t)==='crossbow'
+      const matchup=hasTroopAdvantage(unit,t)
+      const rearTarget=troop==='cavalry' && sevenTroop(t)==='crossbow'
       const isolated=troop==='cavalry' && !adjacent(board,t).length
       return Math.min(t.currentHP,damage)+(kill ? important(t)?10000:500 : 0)
-        +(important(t)?90:0)+(matchup?70:0)+(isolated?40:0)+80*(1-t.currentHP/t.hp)
+        +(important(t)?90:0)+(matchup?70:0)+(rearTarget?70:0)+(isolated?40:0)+80*(1-t.currentHP/t.hp)
     }
     for(const t of foes) if(canAttack(actor,t,false,battle.grid)) {
       const sim=trialBattle(board,actor)
       const attacker=sim.units.find(u=>u.id===actor.id)!
       const defender=sim.units.find(u=>u.id===t.id)!
       const damage=sevenHit(sim,attacker,defender,sevenDamage(sim,attacker,defender))
-      const counter=canAttack({...defender,done:false},attacker,false,battle.grid) && !sevenEffect(defender,'noCounter')
+      const counter=canCounter(defender,attacker,battle.grid)
         ? sevenDamage(sim,defender,attacker,{counter:true}) : 0
       consider(reward(t,damage)-counter*.8-(counter>=actor.currentHP?1000:0),{target:t.id})
     }
