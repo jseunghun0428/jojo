@@ -5,7 +5,7 @@ import { hexStep } from '../src/grid.ts'
 import { officers } from '../src/data.ts'
 import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
-import { battleAttributes, canCounter, forecastAttack, initiativeQueue, movementLimit, reachable, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
+import { battleAttributes, canCounter, forecastAttack, forecastExchange, initiativeQueue, movementLimit, reachable, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
 import { assignedSlots, baseSkills, defaultSevenLoadout, resolveSevenSlots, sevenArtDescription, sevenArtKind, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
 import { disruptionChance, addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, hasTroopAdvantage, lateBattleMultiplier, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
 
@@ -21,6 +21,18 @@ const reduce=(state,action)=>campaignReducer(state,action,expeditionCampaign)
 const lobby=()=>reduce(reduce(createCampaign(true),{type:'recommended'}),{type:'confirmDraft'})
 const stock={salve:0,tonic:0}
 const step=(battle,action)=>playBattle(battle,stock,action).battle
+test('normal attack exchange preview matches hit, counter and remaining troops without changing battle', () => {
+  const attacker = unit('관우', 'ally', 2), defender = unit('등무', 'enemy', 3)
+  const battle = arena(attacker, defender)
+  const before = structuredClone(battle)
+  const preview = forecastExchange(battle, attacker, defender)
+  assert.deepEqual(battle, before)
+  const actual = step(battle, {type:'attack', unit: attacker.id, target: defender.id})
+  assert.equal(preview.damage, actual.events[0].impact.damage)
+  assert.equal(preview.counterDamage, actual.events[1]?.impact.damage ?? 0)
+  assert.equal(preview.attackerRemaining, actual.units.find(u => u.id === attacker.id).currentHP)
+  assert.equal(preview.targetRemaining, actual.units.find(u => u.id === defender.id).currentHP)
+})
 function finishOthers(battle,id) {
   for(let limit=0;limit<20;limit++) {
     const active=initiativeQueue(battle)[0]

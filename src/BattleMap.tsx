@@ -4,6 +4,7 @@ import { LocalGraphicsContext } from './local-graphics.ts'
 import { isTerrain, terrains } from './data.ts'
 import type { Point, Terrain } from './data.ts'
 import { facingBetween, key } from './combat.ts'
+import { sevenEffect } from './seven-combat.ts'
 import type { BattleEvent, BattleHit, BattleImpact, Facing, Unit } from './combat.ts'
 import { expeditionTroopClasses, expeditionTroopFor, roles, troopClasses, troopClassFor } from './unit-classes.ts'
 import { JO_FIRE_TERRAIN, joTerrainId } from './jo-game.ts'
@@ -288,6 +289,10 @@ export default function BattleMap(props: MapProps) {
   const redraw = useRef<() => void>(() => {})
   const cursor = useRef<Point | null>(null)
   const [boardError, setBoardError] = useState(false)
+  const [keyboardCell, setKeyboardCell] = useState<Point | null>(null)
+  const cursorUnit = keyboardCell && props.units?.find(unit => unit.currentHP > 0 && key(unit) === key(keyboardCell))
+  const cursorAction = keyboardCell && (props.moves?.has(key(keyboardCell)) ? '이동 가능'
+    : props.range?.has(key(keyboardCell)) ? '명령 범위' : '일반 지형')
 
   useEffect(() => {
     current.current = props
@@ -520,8 +525,8 @@ export default function BattleMap(props: MapProps) {
               predictions.forEach(({point, text}, index) => {
                 const {x,y} = center(point)
                 const label = forecasts[index] ??= this.add.text(0,0,'', {
-                  fontSize:'15px',fontFamily:'sans-serif',fontStyle:'bold',align:'center',
-                  color:'#ffdf95', backgroundColor:'#211e21', padding:{x:7,y:4}, resolution:renderScale,
+                  fontSize:'13px',fontFamily:'sans-serif',fontStyle:'bold',align:'center',
+                  color:'#ffdf95', backgroundColor:'#211e21', padding:{x:4,y:2}, resolution:renderScale,
                 }).setDepth(8).setOrigin(.5,1)
                 label.setText(text).setVisible(true)
                 label.setPosition(Phaser.Math.Clamp(x,label.width/2,width-label.width/2), y < label.height+30 ? y+label.height+28 : y-28)
@@ -827,6 +832,32 @@ export default function BattleMap(props: MapProps) {
                   .setPosition(x + 3, y + 55).setColor(color).setVisible(true)
                 const availableWidth = TILE - 8 - label.hp.width
                 label.className.setScale(Math.min(1, availableWidth / label.className.width), 1)
+                if (expedition) {
+                  const statuses = [
+                    unit.captain && '장',
+                    (sevenEffect(unit, 'confusion') || unit.confusedUntil !== undefined) && '혼',
+                    sevenEffect(unit, 'silence') && '봉',
+                    (sevenEffect(unit, 'pin') || unit.pinnedUntil !== undefined) && '저',
+                    sevenEffect(unit, 'attack') > 0 && '공↑',
+                    (sevenEffect(unit, 'defense') > 0 || sevenEffect(unit, 'guard') > 0) && '방↑',
+                    (sevenEffect(unit, 'attack') < 0 || sevenEffect(unit, 'defense') < 0) && '약',
+                    unit.done && '✓',
+                  ].filter(Boolean)
+                  if (statuses.length) {
+                    const id = unit.id + ':status'
+                    let status = resultLabels.get(id)
+                    if (!status) {
+                      status = this.add.text(0, 0, '', {
+                        fontFamily: '"Malgun Gothic", sans-serif', fontSize: '9px', fontStyle: 'bold',
+                        color: '#f6d994', backgroundColor: '#21232b', padding: { x: 2, y: 1 }, resolution: renderScale,
+                      }).setOrigin(.5, 1).setDepth(1.5)
+                      resultLabels.set(id, status)
+                    }
+                    status.setText(statuses.join(' ')).setScale(1)
+                    status.setScale(Math.min(1, (TILE - 6) / status.width))
+                      .setPosition(position.x, Math.max(14, y - 22)).setVisible(true)
+                  }
+                }
               }
               const focus = cursor.current
               if (focus) outlineCell(graphics, focus, 0xfff2b8, 2, 1, 3)
@@ -918,7 +949,7 @@ export default function BattleMap(props: MapProps) {
       aria-label={props.onCell ? (hex ? '육각 전장 지도. 좌우 방향키와 Q, E, Z, C로 칸을 고르고 Enter로 선택합니다.'
         : '전장 지도. 드래그로 시점을 이동하거나 방향키로 칸을 고르고 Enter로 선택합니다.') : '수풀과 바위가 놓인 전장 지도'}
       tabIndex={props.onCell ? 0 : undefined}
-      onBlur={() => { cursor.current = null; props.onHover?.(null); redraw.current() }}
+      onBlur={() => { cursor.current = null; setKeyboardCell(null); props.onHover?.(null); redraw.current() }}
       onKeyDown={(event) => {
         if (!props.onCell) return
         const active = cursor.current ?? props.units?.find((unit) => unit.id === props.selected)
@@ -939,6 +970,7 @@ export default function BattleMap(props: MapProps) {
         if (!next) return
         event.preventDefault()
         cursor.current = validCell(next, props.map) ? next : { x: active.x, y: active.y }
+        setKeyboardCell(cursor.current)
         const viewport = event.currentTarget.parentElement
         if (viewport) {
           const pixel = center(cursor.current)
@@ -956,6 +988,8 @@ export default function BattleMap(props: MapProps) {
       }}
     />
     {boardError && <p role="alert">전장을 표시할 수 없습니다. 브라우저를 새로고침해 주세요.</p>}
+    <span className="sr-only" role="status" aria-live="polite">{keyboardCell &&
+      `${keyboardCell.x + 1}열 ${keyboardCell.y + 1}행, ${cursorUnit ? cursorUnit.name + ' 병력 ' + cursorUnit.currentHP : '빈 칸'}, ${cursorAction}`}</span>
     <span className="sr-only">{props.units?.filter(({ currentHP }) => currentHP > 0).map((unit) =>
       `${unit.name}  ${unit.x + 1}열 ${unit.y + 1}행`).join(', ')}</span>
   </div>

@@ -426,6 +426,28 @@ export function forecastAttack(battle: Battle, attacker: Unit, target: Unit, kin
   return { ...prediction, damage, counter: prediction.counter && canCounter(recipient, source, battle.grid) }
 }
 
+/** Preview the same normal attack and counter sequence used by strike, including seven effects. */
+export function forecastExchange(battle: Battle, attacker: Unit, target: Unit) {
+  const copy = structuredClone(battle)
+  const source = copy.units.find(unit => unit.id === attacker.id)!
+  const recipient = copy.units.find(unit => unit.id === target.id)!
+  const hit = rawAttack(copy, source, recipient, 'attack').hit
+  source.done = true
+  if (source.stats) source.stats.attacks++
+  const attack = resolveImpact(copy, source, recipient, 'attack', () => 0)
+  if (source.seven) sevenAfterAttack(copy, source, recipient)
+  const counter = canCounter(recipient, source, copy.grid)
+  const response = counter ? resolveImpact(copy, recipient, source, 'counter', () => 0) : undefined
+  return {
+    hit,
+    damage: attack.damage,
+    counter,
+    counterDamage: response?.damage ?? 0,
+    attackerRemaining: source.currentHP,
+    targetRemaining: recipient.currentHP,
+  }
+}
+
 function rawAttack(battle: Battle, attacker: Unit, target: Unit, kind: BattleImpact['kind'] = 'attack', artPercent?: number, record=false) {
   if (attacker.seven && target.seven) return {
     hit: 100,
