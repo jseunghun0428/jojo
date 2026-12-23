@@ -13,7 +13,7 @@ import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops,
 import { studies, tiers, unlockedTier, studyCost, removeRetiredStudies, recruitCounts, recruitCost, type Study, type Research } from './research.ts'
 import type { SpoilCounts } from './expedition.ts'
 import { openingIds, suggestedIds, termsFor } from './seven-ranks.ts'
-import { canEquip, draw, emptyStock, mergeAssaultTraits, retireRemovedArts, type Kind, type Stock } from './training.ts'
+import { canEquip, emptyStock, mergeAssaultTraits, retireRemovedArts, type Kind, type Stock } from './training.ts'
 import { assignedSkills, enemySlots, resolveSevenSlots, sevenOfficers, validSevenLoadout } from './seven-abilities.ts'
 import type { SevenLoadout } from './seven-abilities.ts'
 import { beginSevenTurn, prepareSevenUnit } from './seven-combat.ts'
@@ -183,7 +183,7 @@ function addToLineup(state: Campaign, id: string, data: CampaignData): Campaign 
 
 export function campaignReducer(state: Campaign, action: Action, data: CampaignData = webCampaign): Campaign {
   switch (action.type) {
-    case 'draw': return data.expedition ? draw(state, action.kind, action.rolls) : state
+    case 'draw': return state
     case 'abilityLoadout': {
       if (!data.expedition || !state.roster.includes(action.id)
         || !(state.phase === 'camp' || state.phase === 'draft' && state.draftConfirmed)

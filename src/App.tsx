@@ -28,7 +28,7 @@ import { ExpeditionTitle } from './ExpeditionTitle.tsx'
 import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, expeditionCampaign, isLateRegularStage, enemyResearchFor, TROOP_LIMIT, troopBudget, troopCapacity } from './expedition.ts'
 import { studies, studyIds, tiers, unlockedTier, studyCost, recruitCounts, recruitCost } from './research.ts'
 import { openingIds, termsFor, gradeOf } from './seven-ranks.ts'
-import { abilityStage, available, drawPrice, pools } from './training.ts'
+import { abilityStage, available, pools } from './training.ts'
 import { moraleBand, assignedSkills, baseSkills, emptySlots, resolveSevenSlots, unlockedExtraSlots, sevenArtDescription, sevenArtKind, sevenArtKinds, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
 import type { SevenClass, SevenLoadout } from './seven-abilities.ts'
 import { lateBattleFactors, lateBattleMultiplier, lateBattleStart, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenEffect } from './seven-combat.ts'
@@ -111,7 +111,6 @@ function SevenAbilityEditor({ id, state, dispatch }: Pick<ScreenProps, 'state' |
   const assigned = assignedSkills(name)
   const loadout = state.abilityLoadouts?.[id] ?? emptySlots()
   const stage = abilityStage(state)
-  const unlocked = unlockedExtraSlots(stage)
   const effective = resolveSevenSlots(name, stage, loadout)
   const change = (kind: keyof SevenLoadout, slot: number, value: string) => {
     const next: SevenLoadout = { traits: [...loadout.traits], arts: [...loadout.arts] }
@@ -122,9 +121,10 @@ function SevenAbilityEditor({ id, state, dispatch }: Pick<ScreenProps, 'state' |
     <summary>특기·전법 편성 · {base.trait.name} / {base.art.name}</summary>
     <p><strong>특기 1 · {base.traitId ? "공용 고정" : "미배정"} · {base.trait.name}</strong><small>{base.trait.description}</small></p>
     <p><strong>전법 1 · 공용 고정 · {base.art.name}</strong><small>{sevenArtDescription(base.art)}</small></p>
-    <small>2번은 11전, 3번은 31전에 기본 능력을 무료로 해금합니다. 해금된 칸은 수련소에서 얻은 능력으로 교체하거나 기본 능력으로 복구할 수 있습니다.</small>
+    <small>전법은 첫 전장부터 3개를 사용합니다. 특기 2번은 11전, 3번은 31전에 해금합니다. 이전에 획득한 능력이 있으면 해금된 칸에 장착하거나 기본 능력으로 복구할 수 있습니다.</small>
     {(['traits', 'arts'] as const).map(kind => {
       const label = kind === 'traits' ? '특기' : '전법'
+      const unlocked = unlockedExtraSlots(stage, kind)
       const items = kind === 'traits' ? subTraits : subArts
       const description = (key: string) => kind === 'traits' ? subTraits[key].description : sevenArtDescription(subArts[key])
       return <fieldset key={kind}><legend>추가 {label} · {unlocked}/2 해금</legend>
@@ -289,7 +289,6 @@ function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch, sta
         : <p>특기 1 · 없음</p>}
       {unit.seven.loadout.traits.map((id, slot) => <p key={slot}>특기 {slot + 2} · {id ? subTraits[id].name : unit.seven!.ranked && slot >= unlockedExtraSlots(stageNumber) ? `${slot === 0 ? 11 : 31}전 해금 예정` : '없음'}{id && <small>{subTraits[id].description}</small>}</p>)}
       {sevenArts(unit.name, unit.seven).map(({ id, art }, index) => <p key={id}>{unit.seven!.ranked && `전법 ${index + 1} · `}{art.name} · {(unit.seven!.cooldowns[id] ?? 0) > 0 ? `남은 ${unit.seven!.cooldowns[id]}턴` : '사용 가능'}<small>{sevenArtDescription(art)}</small></p>)}
-      {unit.seven.ranked && unit.seven.loadout.arts.map((id, slot) => !id && slot >= unlockedExtraSlots(stageNumber) && <p key={slot}>전법 {slot + 2} · {slot === 0 ? 11 : 31}전 해금 예정</p>)}
       {unit.side === 'enemy' && enemyResearch && <p>적군 연구 · {researchSummary(enemyResearch)}</p>}
       <p>전투 중 회복 {unit.seven.healed}/{Math.floor(unit.hp * .2)}명</p>
 
@@ -684,7 +683,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
               <button disabled={!active || active.moved} onClick={() => { if (active) playAction({type:'move', unit:active.id, to:{x:active.x,y:active.y}}) }}>제자리 행동</button>
               <button disabled={!active?.moved || !attacks.length} aria-pressed={mode === 'attack'} onClick={() => { setSelectedSeven(null); setPreviewArt(null); setCommandFeedback(''); setMode('attack') }}>⚔ 공격 <small className="command-state">{!active?.moved ? '이동 후' : !attacks.length ? '대상 없음' : '가능'}</small></button>
               {actor?.seven ? artSlots.map((row, index) => {
-                if (!row) return <button key={`slot-${index}`} disabled>전법 {index + 1}<small className="command-state">{index > unlockedExtraSlots(stage.number) ? `${index === 1 ? 11 : 31}전 해금` : '미장착'}</small></button>
+                if (!row) return <button key={`slot-${index}`} disabled>전법 {index + 1}<small className="command-state">미장착</small></button>
                 const {id, art} = row
                 const remaining = actor.seven!.cooldowns[id] ?? 0
                 const reason = remaining > 0 ? `${remaining}턴 대기` : !active ? '대기 중' : !active.moved ? '이동 후' : active.confusedUntil !== undefined || sevenEffect(active,'confusion') ? '혼란' : sevenEffect(active,'silence') && sevenArtKind(art) === '책략' ? '봉책' : !sevenArtTargets(battle, active, id).length ? '대상 없음' : null
@@ -778,24 +777,16 @@ function Rank({name}: {name:string}) {
   return <b className={'rank rank-' + rank}>{rank}</b>
 }
 
-function Training({state,dispatch}: Pick<ScreenProps,'state'|'dispatch'>) {
+function AbilityStock({state}: Pick<ScreenProps,'state'>) {
   const [kind,setKind] = useState<'traits'|'arts'>('traits')
   const [category,setCategory] = useState<string>('전체')
-  const last = state.lastDraw
-  const entries = Object.entries(pools[kind])
+  const entries = Object.entries(pools[kind]).filter(([id]) => (state.stock?.[kind][id] ?? 0) > 0)
   return <section className="military-research training">
-    <h3>수련소 · 군자금 {state.gold} G</h3>
-    <div className="camp-tabs">{(['traits','arts'] as const).map(k =>
-      <button key={k} aria-pressed={kind===k} onClick={()=>setKind(k)}>{k==='traits'?'특기':'전법'} 뽑기</button>)}</div>
-    <p>공용 {entries.length}종 균등 확률 · 중복 획득 가능 · 10회는 10% 할인</p>
-    <div className="camp-tabs">{[1,5,10].map(n=>{
-      const price = drawPrice(kind,n)
-      return <button className="secondary" key={n} disabled={state.gold<price}
-        onClick={()=>dispatch({type:'draw',kind,rolls:Array.from({length:n},()=>Math.random())})}>{n}회 · {price} G</button>
-    })}</div>
-    <p role="status">{last && <>최근 획득 · {last.ids.map(id=>pools[last.kind][id].name).join(' / ')}</>}</p>
     <h3>보관함 · 사용 가능 / 총 보유</h3>
-    <p>능력은 해금 전에 획득할 수 있습니다. 출전 편성에서 11전·31전에 해금된 칸에 장착하고, 기본 능력으로 복구하면 교체 능력을 보관함에 돌려줍니다. 이름을 누르면 효과를 볼 수 있습니다.</p>
+    <div className="camp-tabs">{(['traits','arts'] as const).map(k =>
+      <button key={k} aria-pressed={kind===k} onClick={()=>{setKind(k);setCategory('전체')}}>{k==='traits'?'특기':'전법'}</button>)}</div>
+    <p>이전에 획득한 능력을 출전 편성에서 장착하거나 반환할 수 있습니다.</p>
+    {!entries.length && <p>보유 능력이 없습니다.</p>}
     {kind==='arts' && <div className="camp-tabs" role="group" aria-label="보관함 전법 종류">
       {['전체',...sevenArtKinds].map(label=><button key={label} aria-pressed={category===label}
         onClick={()=>setCategory(label)}>{label}</button>)}
@@ -816,7 +807,8 @@ function Camp({ state, dispatch, data }: ScreenProps) {
   const fieldLimit = data.expedition ? EXPEDITION_FIELD_LIMIT : FIELD_LIMIT
   const matchesTroop = (id: string) => !troopFilter || (data.expedition
     ? sevenFilterFor(officerById[id].name) : troopClassFor(officerById[id].role, data.officers[id]?.classId)) === troopFilter
-  const [tab, setTab] = useState<'shop' | 'lineup' | 'research' | 'troops' | 'training'>(data.expedition ? 'lineup' : 'shop')
+  const [tab, setTab] = useState<'shop' | 'lineup' | 'research' | 'troops' | 'stock'>(data.expedition ? 'lineup' : 'shop')
+  const hasStock = Object.values(state.stock ?? {}).some(kind => Object.values(kind).some(count => count > 0))
   const firstBattle = state.phase === 'draft'
   const atEnd = !firstBattle && state.stage === STAGE_COUNT
   const nextStage = data.stages[firstBattle ? 0 : state.stage]
@@ -845,14 +837,14 @@ function Camp({ state, dispatch, data }: ScreenProps) {
       <button aria-pressed={tab === 'shop'} onClick={() => setTab('shop')}>{data.expedition ? '장수 영입' : '대기 상점'}</button>
       <button aria-pressed={tab === 'lineup'} onClick={() => setTab('lineup')}>출전 편성 · {state.lineup.length}/{fieldLimit}</button>
       {troops && <>
-        <button aria-pressed={tab === 'training'} onClick={() => setTab('training')}>수련소</button>
+        {hasStock && <button aria-pressed={tab === 'stock'} onClick={() => setTab('stock')}>능력 보관함</button>}
         <button aria-pressed={tab === 'troops'} onClick={() => setTab('troops')}>병력 모집</button>
         <button aria-pressed={tab === 'research'} onClick={() => setTab('research')}>군사 연구소</button>
         <strong className="camp-gold" aria-live="polite">군자금 {state.gold.toLocaleString('ko-KR')} G</strong>
       </>}
     </div>
     {(tab === 'shop' || tab === 'lineup') && <TroopFilter value={troopFilter} onChange={setTroopFilter} landOnly={data.source === 'jo'} />}
-    {tab === 'training' ? <Training state={state} dispatch={dispatch} />
+    {tab === 'stock' ? <AbilityStock state={state} />
     : tab === 'research' ? <MilitaryResearch state={state} dispatch={dispatch} />
     : tab === 'troops' && troops ? <section className="military-research">
       <p>모집한 병력은 예비 병력에 추가됩니다. 출전 편성에서 배치하세요.</p>

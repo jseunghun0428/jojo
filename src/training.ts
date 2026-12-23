@@ -5,8 +5,6 @@ import { assignedSkills, baseSkills, subTraits, subArts, unlockedExtraSlots, typ
 export type Kind = keyof SevenLoadout
 export type Stock = Record<Kind, Record<string, number>>
 export const pools = { traits: subTraits, arts: subArts }
-export const costs = { traits: 50, arts: 80 }
-export const drawPrice = (kind: Kind, n: number) => costs[kind] * (n === 10 ? 9 : n)
 export const emptyStock = (): Stock => ({ traits: {}, arts: {} })
 
 export function mergeAssaultTraits(save: Campaign) {
@@ -78,23 +76,10 @@ export function abilityStage(state: Campaign) {
 }
 export function canEquip(state: Campaign, id: string, value: SevenLoadout) {
   const assigned = assignedSkills(officerById[id].name)
-  const unlocked = unlockedExtraSlots(abilityStage(state))
   const previous = state.abilityLoadouts?.[id]
   return (['traits','arts'] as const).every(kind => value[kind].every((key, slot) => {
     if (!key) return true
-    if (slot >= unlocked) return key === previous?.[kind][slot]
+    if (slot >= unlockedExtraSlots(abilityStage(state), kind)) return key === previous?.[kind][slot]
     return !assigned[kind].includes(key) && available(state,kind,key,id) > 0
   }))
-}
-export function draw(state: Campaign, kind: Kind, rolls: number[]): Campaign {
-  if (state.phase !== 'camp' || !Object.hasOwn(pools,kind) || ![1,5,10].includes(rolls.length)
-    || rolls.some(r => !Number.isFinite(r) || r < 0 || r >= 1)) return state
-  const cost = drawPrice(kind,rolls.length)
-  if (state.gold < cost) return state
-  const keys = Object.keys(pools[kind])
-  const stock = state.stock ?? emptyStock()
-  const counts = { ...stock[kind] }
-  const ids = rolls.map(r => keys[Math.floor(r * keys.length)])
-  for (const key of ids) counts[key] = (counts[key] ?? 0) + 1
-  return { ...state, gold: state.gold - cost, stock: { ...stock, [kind]: counts }, lastDraw: { kind, ids } }
 }

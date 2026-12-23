@@ -110,7 +110,7 @@ test('sub slots support removal, reject duplicates and class mismatch, and lock 
 
 test('new battles remove old arts and energy, give enemies individual stats, and separate shield defense',()=>{
   const state=reduce(lobby(),{type:'deploy'})
-  for(const u of state.battle.units) { assert.equal(u.mp,0); assert.deepEqual(warArtsFor(u),[]); assert.equal(sevenArts(u.name,u.seven).length,1) }
+  for(const u of state.battle.units) { assert.equal(u.mp,0); assert.deepEqual(warArtsFor(u),[]); assert.equal(sevenArts(u.name,u.seven).length,3) }
   const enemy=state.battle.units.find(u=>u.side==='enemy')
   assert.notDeepEqual(battleAttributes(enemy).slice(0,3),[75,70,75])
   const shield=unit('조조','ally',1), spear=unit('관우','enemy',2)

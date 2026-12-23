@@ -38,7 +38,7 @@ test('등급 명단은 전체 장수를 한 번씩 포함하며 모든 장수에
     assert.deepEqual([gradeOf(name),b.trait.name,b.art.name],[grade,trait,art])
   }
 })
-test('each officer has valid fixed skills for their class, both sides unlock at 11 and 31',()=>{
+test('all officers have three arts from the first stage, while traits unlock at 11 and 31',()=>{
   for(const name of Object.keys(sevenOfficers)){
     const b=baseSkills(name)
     assert.equal(b.trait.name,(b.traitId ? subTraits[b.traitId] : sevenOfficers[name].trait).name)
@@ -52,8 +52,8 @@ test('each officer has valid fixed skills for their class, both sides unlock at 
     for(const u of battle.units){
       const count=n>=31?3:n>=11?2:1
       const arts=sevenArts(u.name,u.seven)
-      assert.equal(new Set(arts.map(a=>a.id)).size,count)
-      assert.equal(arts.length,count)
+      assert.equal(new Set(arts.map(a=>a.id)).size,3)
+      assert.equal(arts.length,3)
       const b=baseSkills(u.name)
       assert.equal(arts[0].art,b.art)
       assert.ok(validSevenLoadout(u.name,u.seven.loadout))
@@ -66,34 +66,30 @@ test('each officer has valid fixed skills for their class, both sides unlock at 
     }
   }
 })
-test('draw costs, ownership, equipped copies, release and locked base slots',()=>{
-  const draw={type:'draw',kind:'traits',rolls:[0]}
-  assert.equal(act(start,draw),start)
-  const poor={...camp,gold:49}
-  assert.equal(act(poor,draw),poor)
-  assert.equal(act(camp,{...draw,rolls:[1]}),camp)
-  const s=act(camp,draw)
-  assert.equal(s.gold,950)
-  const equip=(id,key)=>({type:'abilityLoadout',id,loadout:{...emptySlots(),traits:[key,null]}})
-  assert.equal(act(s,equip('yeon','assault')),s)
-  const open={...s,stage:10}
-  const a=act(open,equip('yeon','assault'))
+test('draw is disabled for both ability kinds and previously owned copies can be equipped and returned',()=>{
+  const stock={traits:{assault:1},arts:{heal:1}}
+  const owned={...camp,stock}
+  for(const kind of ['traits','arts']){
+    for(const n of [1,5,10]){
+      const draw={type:'draw',kind,rolls:Array(n).fill(0)}
+      assert.equal(act(start,draw),start)
+      assert.equal(act(owned,draw),owned)
+    }
+  }
+  const equip=(state,id,kind,key)=>act(state,{type:'abilityLoadout',id,loadout:{...emptySlots(),[kind]:[key,null]}})
+  assert.equal(equip(owned,'yeon','traits','assault'),owned)
+  const initial=equip(owned,'yeon','arts','heal')
+  assert.notEqual(initial,owned)
+  assert.equal(available(initial,'arts','heal'),0)
+  assert.equal(initial.gold,owned.gold)
+  assert.equal(available(equip(initial,'yeon','arts',null),'arts','heal'),1)
+  const open={...owned,stage:10}
+  const a=equip(open,'yeon','traits','assault')
   assert.equal(available(a,'traits','assault'),0)
-  assert.equal(act(a,equip('jin','assault')),a)
-  const b=act(a,equip('yeon',null))
+  assert.equal(equip(a,'jin','traits','assault'),a)
+  const b=equip(a,'yeon','traits',null)
   assert.equal(available(b,'traits','assault'),1)
-  assert.equal(available(act(b,equip('jin','assault')),'traits','assault'),0)
-  const copies=act(a,{...draw,rolls:Array(10).fill(0)})
-  assert.equal(copies.gold,500)
-  assert.equal(available(copies,'traits','assault'),10)
-  const roll=(pool,key)=>(Object.keys(pool).indexOf(key)+.5)/Object.keys(pool).length
-  const c=act({...camp,stage:10},{...draw,kind:'arts',rolls:Array(10).fill(roll(subArts,'longShot'))})
-  assert.equal(c.gold,280)
-  assert.equal(act(c,{type:'abilityLoadout',id:'jin',loadout:{...emptySlots(),arts:['longShot',null]}}),c)
-  const d=act({...camp,stage:10},{...draw,rolls:Array(5).fill(roll(subTraits,'iron'))})
-  assert.equal(d.gold,750)
-  const owner={...d,roster:[...d.roster,'baek']}
-  assert.equal(act(owner,equip('baek','iron')),owner)
+  assert.equal(available(equip(b,'jin','traits','assault'),'traits','assault'),0)
 })
 test('old explicitly equipped skills credited once including a duplicate of a new base',()=>{
   let raw
@@ -109,7 +105,7 @@ test('old explicitly equipped skills credited once including a duplicate of a ne
   }finally{delete globalThis.localStorage}
 })
 
-test('제외 전법은 뽑기에서 빠지고 저장한 보유분만 한 번 보상한다',()=>{
+test('제외 전법은 저장한 보유분만 한 번 보상한다',()=>{
   assert.equal(subArts.ambush,undefined)
   assert.equal(subArts.deceive,undefined)
   assert.equal(baseSkills('가후').artId,'rock')
@@ -131,7 +127,7 @@ test('제외 전법은 뽑기에서 빠지고 저장한 보유분만 한 번 보
       assert.deepEqual(loaded.abilityLoadouts[id].arts,[null,'heal'])
       assert.deepEqual(loaded.lastDraw.ids,['heal'])
       const state=loaded.battle.units.find(v=>v.id===id).seven
-      assert.deepEqual(state.loadout.arts,[null,null])
+      assert.deepEqual(state.loadout.arts,[assignedSkills(u.name).arts[1],'heal'])
       assert.equal(state.cooldowns.ambush,undefined)
       saveCampaign(loaded,'expedition')
       assert.equal(loadCampaign('expedition').gold,loaded.gold)
@@ -161,7 +157,7 @@ test('137명 기본 능력 3종은 확정 배정표와 일치하고 병종 및 �
   assert.equal(names.size,137)
 })
 
-test('10·30전 승리 후 준비 화면에서 무료 슬롯이 열리고 보유 사본 교체 시 원래 기본 능력을 복구한다',()=>{
+test('첫 전장 전법 슬롯과 10·30전 후 특기 슬롯 및 기존 사본 교체를 지원한다',()=>{
   const id='yeon',name=officerById[id].name
   const stock={traits:{assault:1,strategist:1,aide:1},arts:{heal:1,fire:1}}
   const custom={traits:['assault',null],arts:['heal',null]}
@@ -174,7 +170,7 @@ test('10·30전 승리 후 준비 화면에서 무료 슬롯이 열리고 보유
   const equipped=equip(open,custom)
   assert.notEqual(equipped,open)
   assert.equal(available(equipped,'traits','assault'),0)
-  assert.deepEqual(act(equipped,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,custom)
+  assert.deepEqual(act(equipped,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,{traits:custom.traits,arts:['heal',assignedSkills(name).arts[2]]})
   const returned=equip(equipped,emptySlots())
   assert.equal(available(returned,'traits','assault'),1)
   assert.equal(available(returned,'traits','strategist'),1)
@@ -184,7 +180,7 @@ test('10·30전 승리 후 준비 화면에서 무료 슬롯이 열리고 보유
   assert.notEqual(equip(thirty,{traits:[null,'assault'],arts:[null,'fire']}),thirty)
 })
 
-test('기존 잠긴 대체 사본을 보존하되 전투에서는 해금 전까지 사용하지 않으며 반환도 가능하다',()=>{
+test('기존 잠긴 특기 사본은 보존하고 전법 사본은 즉시 활성화하며 반환도 가능하다',()=>{
   const id='yeon',name=officerById[id].name
   let raw
   globalThis.localStorage={getItem:()=>raw,setItem:(_,s)=>{raw=s}}
@@ -197,7 +193,7 @@ test('기존 잠긴 대체 사본을 보존하되 전투에서는 해금 전까�
     assert.equal(available(restored,'traits','strategist'),1)
     assert.equal(available(restored,'traits','assault'),0)
     assert.deepEqual(restored.abilityLoadouts[id],{traits:[null,'assault'],arts:[null,'heal']})
-    assert.deepEqual(act(restored,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,emptySlots())
+    assert.deepEqual(act(restored,{type:'deploy'}).battle.units.find(u=>u.id===id).seven.loadout,{traits:[null,null],arts:[assignedSkills(name).arts[1],'heal']})
     const stage31=act({...restored,stage:30},{type:'deploy'})
     const unit=stage31.battle.units.find(u=>u.id===id)
     assert.deepEqual(unit.seven.loadout,{traits:[assignedSkills(name).traits[1],'assault'],arts:[assignedSkills(name).arts[1],'heal']})
