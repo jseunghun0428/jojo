@@ -25,12 +25,12 @@ test('grade pricing and opening candidates are expedition-only',()=>{
     assert.equal(act({...offer,gold:price},buy).gold,0)
   }
 })
-test('등급 명단은 전체 장수를 한 번씩 포함하며 미배정 장수도 고정 전법을 유지한다',()=>{
+test('등급 명단은 전체 장수를 한 번씩 포함하며 모든 장수에게 기본 능력이 배정된다',()=>{
   const names=Object.values(grades).flatMap(g=>g.names.split(' '))
   assert.deepEqual(names.sort(),Object.keys(sevenOfficers).sort())
-  assert.equal(names.filter(name=>!baseSkills(name).traitId).length,42)
+  assert.equal(names.filter(name=>!baseSkills(name).traitId).length,0)
   for(const [name,grade,trait,art] of [
-    ['장합','A','속공','돌파'],['장료','S','없음','돌파'],['조인','A','철벽','방패진'],
+    ['장합','A','속공','돌파'],['장료','S','진격','돌파'],['조인','A','철벽','방패진'],
 
   ]){
     const b=baseSkills(name)
@@ -138,9 +138,9 @@ test('제외 전법은 뽑기에서 빠지고 저장한 보유분만 한 번 보
 test('연격은 전 병종 공용이고 가사는 기병 전용이다',()=>{
   for(const id of ['shieldPush','hitRun','suppress','push']) assert.equal(subArts[id],undefined)
   const arts=Object.values(subArts)
-  assert.equal(arts.filter(a=>!a.troop).length,15)
+  assert.equal(arts.filter(a=>!a.troop).length,19)
   for(const troop of ['shield','spear','cavalry','crossbow']){
-    assert.equal(arts.filter(a=>a.troop===troop).length,troop==='shield'?1:troop==='spear'?2:3)
+    assert.equal(arts.filter(a=>a.troop===troop).length,troop==='shield'?3:troop==='spear'?4:5)
     assert.equal(validSevenLoadout(Object.keys(sevenOfficers).find(n=>sevenOfficers[n].troop===troop),
       {...emptySlots(),arts:['mountedShot',null]}),troop==='cavalry')
     const name=Object.keys(sevenOfficers).find(n=>sevenOfficers[n].troop===troop && baseSkills(n).artId!=='thrust')

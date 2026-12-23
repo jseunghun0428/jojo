@@ -14,7 +14,7 @@ import { TACTIC_ENERGY_COST, warArtEnergyCost, warArts } from './war-arts.ts'
 import type { BattleElement, WarArtId } from './war-arts.ts'
 import { cellCenter, gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
 import type { Grid } from './grid.ts'
-import { beginSevenTurn, finishSevenTurn, sevenAfterAttack, sevenAIPlan, sevenDamage, sevenEffect, sevenHit, sevenMovement, sevenPhysicalStats, sevenTravelCost, useSevenArt, walkSeven } from './seven-combat.ts'
+import { beginSevenTurn, finishSevenTurn, sevenAfterAttack, sevenAIPlan, sevenDamage, sevenEffect, sevenHit, sevenMovement, sevenPhysicalStats, sevenTravelCost, recoverSevenAttack, useSevenArt, walkSeven } from './seven-combat.ts'
 import { baseSkills, hasTrait, sevenClasses, sevenOfficers } from './seven-abilities.ts'
 import type { SevenState } from './seven-abilities.ts'
 
@@ -484,7 +484,10 @@ function resolveImpact(battle: Battle, source: Unit, recipient: Unit, kind: Batt
   const prediction = rawAttack(battle, source, recipient, kind, art?.percent, true)
   const blocked = art?.direct === undefined && roll() >= prediction.hit
   let damage = blocked ? 0 : art?.direct ?? prediction.damage
-  if (recipient.seven) damage = sevenHit(battle, source, recipient, damage, kind === 'counter', kind === 'counter' ? 'counter' : 'normal')
+  if (recipient.seven) {
+    damage = sevenHit(battle, source, recipient, damage, kind === 'counter', kind === 'counter' ? 'counter' : 'normal')
+    if (kind==='attack' && source.seven) recoverSevenAttack(battle,source,damage)
+  }
   else damageUnit(recipient, damage)
   const label = art?.name ?? (kind === 'counter' ? '반격' : kind === 'fire' ? '화계' : '공격')
   const outcome = blocked ? (kind === 'fire' ? '책략 실패' : '방어') : `${damage} 피해`
@@ -1071,6 +1074,7 @@ export function playBattle(previous: Battle, stock: Record<ItemId, number>, acti
   const battle: Battle = { ...previous, units: previous.units.map((unit) => ({ ...unit, ...(unit.stats && { stats: { ...unit.stats, arts: {...unit.stats.arts}, traits: {...unit.stats.traits} } }), ...(unit.seven && { seven: {
     ...unit.seven, loadout: { traits: [...unit.seven.loadout.traits], arts: [...unit.seven.loadout.arts] },
     cooldowns: { ...unit.seven.cooldowns }, effects: unit.seven.effects.map(effect => ({ ...effect })), daily: { ...unit.seven.daily },
+    statusImmuneUntil: unit.seven.statusImmuneUntil && { ...unit.seven.statusImmuneUntil },
   } }) })), events: [] }
   if (initiative) battle.initiative = { ...initiative }
   let inventory = stock

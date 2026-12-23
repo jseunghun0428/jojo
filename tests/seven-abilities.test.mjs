@@ -108,16 +108,16 @@ test('new battles remove old arts and energy, give enemies individual stats, and
 })
 
 test('cooldowns advance once per owner turn, independently; CD1 next turn and CD2 after one gap',()=>{
-  for(const [art,expected] of [['thrust',0],[signatureId('관우'),1]]) {
-    const a=unit('관우','ally',1),b=unit('등무','enemy',2,3,8000)
-    a.seven.loadout.arts=['thrust','sweep']
+  for(const [name,art,expected] of [['조운','charge',0],['관우','thrust',1],['관우',signatureId('관우'),1]]) {
+    const a=unit(name,'ally',1),b=unit('등무','enemy',2,3,8000)
+    a.seven.loadout.arts=[subArts[art] ? art : 'thrust','sweep']
     a.facing='left'
     let battle=startInitiativeBattle(arena(a,b))
     assert.equal(initiativeQueue(battle)[0].id,a.id)
     battle=step(battle,{type:'sevenArt',unit:a.id,art,target:{x:b.x,y:b.y}})
     assert.equal(battle.events.find(event=>event.impact).impact.facing,'right')
     assert.equal(battle.units[0].facing,'right')
-    assert.equal(battle.units[0].seven.cooldowns[art],art==='thrust' ? 1 : 2)
+    assert.equal(battle.units[0].seven.cooldowns[art],expected+1)
     battle=finishOthers(battle,a.id)
     assert.equal(battle.units[0].seven.cooldowns[art],expected)
     const before=JSON.stringify(battle.units[0].seven)
@@ -198,8 +198,6 @@ test('two-turn root expires at owner action end and grants one owner turn of imm
   assert.equal(sevenEffect(b,'pin'),0)
   addSevenEffect(battle,a,b,'pin',1); assert.equal(sevenEffect(b,'pin'),0)
   battle.round++; beginSevenTurn(battle,b); finishSevenTurn(battle,b)
-  addSevenEffect(battle,a,b,'pin',1); assert.equal(sevenEffect(b,'pin'),0)
-  battle.round++; beginSevenTurn(battle,b)
   addSevenEffect(battle,a,b,'pin',1); assert.equal(sevenEffect(b,'pin'),1)
 })
 
@@ -420,7 +418,7 @@ test('고유 특기 제거 후 개전·피격 효과와 부손의 약화 보너�
 })
 
 test('all catalog entries resolve, every art casts and agrees with preview',()=>{
-  assert.deepEqual([sevenOfficers,subTraits,subArts].map(x=>Object.keys(x).length),[137,17,24])
+  assert.deepEqual([sevenOfficers,subTraits,subArts].map(x=>Object.keys(x).length),[137,30,36])
   for(const trait of Object.values(subTraits)) assert.ok(trait.description)
   const rows=Object.entries(sevenOfficers).map(([name,o])=>[name,signatureId(name),o.art])
   for(const [id,art] of Object.entries(subArts))
@@ -612,8 +610,8 @@ test('강격과 연격은 단일 대상, 난사는 중심과 인접 여섯 칸�
     const art=subArts[id]
     assert.deepEqual([art.name,art.power,art.hits??1],[name,power,hits])
     assert.ok(sevenArtDescription(art).includes(art.troopRange ? "병종 사거리" : `사거리 ${art.range}hex`))
-    if(id==='volley') assert.match(sevenArtDescription(art),/범위 1hex/)
-    else assert.match(sevenArtDescription(art),/범위 0hex/)
+    if(id==='volley') assert.match(sevenArtDescription(art),/범위 2hex/)
+    else assert.doesNotMatch(sevenArtDescription(art),/범위 [01]hex/)
     const a=unit(id==='volley'?'황충':id==='strike'?'악진':'손책','ally',id==='volley'?2:3)
     const b=unit('조조','enemy',4)
     a.seven.ranked=true
@@ -765,9 +763,10 @@ test('맹공·무예·책사·철벽·간파는 일반 공격과 전법 구분 �
   }
 })
 
-test('미배정 장수는 대기나 직전 책략으로 일반 공격 보너스를 얻지 않는다',()=>{
+test('공용 특기를 배정한 장수는 구 고유 특기의 대기나 공격 유형 보너스를 얻지 않는다',()=>{
   for(const name of ['사마의','강유']){
     const a=unit(name,'ally',1), b=unit('조조','enemy',2), fight=arena(a,b)
+    a.seven.ranked=true
     const base=forecastAttack(fight,a,b).damage
     if(name==='사마의') finishSevenTurn(fight,a,true)
     else a.seven.lastSchool='strategy'
@@ -867,6 +866,10 @@ test('낙뢰는 사거리 밖의 인접 적까지 같은 횟수로 타격한다'
     assert.equal(b.hp-b.currentHP,damage*2)
     assert.equal(c.hp-c.currentHP,other*2)
     assert.equal(a.stats.strategy,(damage+other)*2)
+    assert.equal(a.seven.cooldowns.lightning,2)
+    finishSevenTurn(fight,a)
+    fight.round++
+    beginSevenTurn(fight,a)
     assert.equal(a.seven.cooldowns.lightning,1)
     finishSevenTurn(fight,a)
     fight.round++
@@ -939,4 +942,167 @@ test('troop advantage uses the same four directed matchups for AI and damage', (
   for(let i=0;i<units.length;i++) for(let j=0;j<units.length;j++) {
     assert.equal(hasTroopAdvantage(units[i],units[j]),j===(i+1)%units.length)
   }
+})
+
+test('새 기본 편성은 전 장수에게 유효한 공용 특기와 전법을 지정하고 신규 능력까지 모두 사용한다', () => {
+  const names=Object.keys(sevenOfficers)
+  assert.equal(names.length,137)
+  const traits=new Set(), arts=new Set()
+  for(const name of names) {
+    const base=baseSkills(name)
+    assert.ok(base.traitId && subTraits[base.traitId],name)
+    assert.ok(base.artId && subArts[base.artId],name)
+    assert.ok(!base.art.troop || base.art.troop===sevenOfficers[name].troop,name)
+    traits.add(base.traitId); arts.add(base.artId)
+  }
+  assert.equal(traits.size,30)
+  assert.equal(arts.size,36)
+})
+
+test('혼란·저지·봉책은 중복 연장되지 않고 해제 후 한 차례 재부여 면역을 얻는다',()=>{
+  for(const kind of ['confusion','pin','silence']){
+    const a=unit('곽가','ally',1), b=unit('등무','enemy',2), fight=arena(a,b)
+    addSevenEffect(fight,a,b,kind,1)
+    const until=b.seven.effects.find(e=>e.kind===kind).until
+    beginSevenTurn(fight,b); finishSevenTurn(fight,b)
+    addSevenEffect(fight,a,b,kind,1)
+    assert.equal(b.seven.effects.find(e=>e.kind===kind).until,until)
+    fight.round++; beginSevenTurn(fight,b); finishSevenTurn(fight,b)
+    assert.equal(sevenEffect(b,kind),0)
+    addSevenEffect(fight,a,b,kind,1)
+    assert.equal(sevenEffect(b,kind),0)
+    fight.round++; beginSevenTurn(fight,b); finishSevenTurn(fight,b)
+    addSevenEffect(fight,a,b,kind,1)
+    assert.equal(sevenEffect(b,kind),1)
+  }
+})
+
+test('봉책은 책략 전법만 제한하고 명경은 확률형 상태 부여를 낮춘다',()=>{
+  const a=unit('곽가','ally',2), b=unit('등무','enemy',3), fight=arena(a,b)
+  a.seven.loadout.arts=['sealStrategy',null]
+  b.seven.loadout.arts=['fire','strike']
+  const normal=sevenArtPreview(fight,a,'sealStrategy',b)[0].chance
+  b.seven.loadout.traits=['clearMind',null]
+  const protectedChance=sevenArtPreview(fight,a,'sealStrategy',b)[0].chance
+  assert.equal(protectedChance,Math.max(20,normal-10))
+  assert.ok(useSevenArt(fight,a,'sealStrategy',b,()=>0))
+  assert.equal(sevenEffect(b,'silence'),1)
+  assert.deepEqual(sevenArtTargets(fight,b,'fire'),[])
+  assert.ok(sevenArtTargets(fight,b,'strike').length)
+  assert.equal(canCounter(b,a,fight.grid),true)
+})
+
+test('조언은 받는 피해나 물리 피해가 아니라 아군 책략 피해를 15% 강화한다',()=>{
+  const a=unit('곽가','ally',2), b=unit('유비','ally',3), c=unit('등무','enemy',4)
+  const fight=arena(a,b,c)
+  const damage=(source,target,school)=>sevenDamage(fight,source,target,{school})
+  const physical=damage(b,c,'physical'), strategy=damage(b,c,'strategy'), incoming=damage(c,b,'strategy')
+  a.seven.loadout.arts=['advise',null]
+  assert.ok(useSevenArt(fight,a,'advise',b))
+  assert.equal(sevenEffect(b,'strategyDamage'),15)
+  assert.equal(damage(b,c,'physical'),physical)
+  assert.equal(damage(c,b,'strategy'),incoming)
+  assert.ok(Math.abs(damage(b,c,'strategy')-strategy*1.15)<2)
+})
+
+test('표식은 부여자에게 적용되지 않고 다른 아군에게 가장 큰 피해 보너스를 지속 적용한다',()=>{
+  const a=unit('황충','ally',2), b=unit('관우','ally',3), c=unit('등무','enemy',4)
+  const fight=arena(a,b,c), own=sevenDamage(fight,a,c), allied=sevenDamage(fight,b,c)
+  addSevenEffect(fight,a,c,'mark',10)
+  assert.equal(sevenDamage(fight,a,c),own)
+  assert.ok(Math.abs(sevenDamage(fight,b,c)-allied*1.1)<2)
+  b.seven.loadout.arts=['strike',null]
+  assert.ok(useSevenArt(fight,b,'strike',c))
+  assert.equal(sevenEffect(c,'mark'),10)
+})
+
+test('쇄도는 1칸 이동 후 강해지고 공심은 행동당 3%와 전투 회복 한도를 지킨다',()=>{
+  const a=unit('조운','ally',1), b=unit('등무','enemy',2), fight=arena(a,b)
+  a.seven.loadout.arts=['cavalryRush',null]
+  a.seven.loadout.traits=['heartCapture',null]
+  a.currentHP=2000
+  const still=sevenArtPreview(fight,a,'cavalryRush',b)[0].damage
+  a.seven.moved=1
+  const moved=sevenArtPreview(fight,a,'cavalryRush',b)[0].damage
+  assert.ok(moved>still)
+  assert.ok(useSevenArt(fight,a,'cavalryRush',b))
+  assert.ok(a.seven.healed>0 && a.seven.healed<=Math.floor(a.hp*.03))
+})
+
+test('관사는 직선 첫 대상과 그 바로 뒤 적을 순서대로 공격하고 미리보기와 일치한다',()=>{
+  const a=unit('황충','ally',1), b=unit('등무','enemy',2), c=unit('정원지','enemy',3)
+  const fight=arena(a,b,c)
+  a.seven.loadout.arts=['piercingShot',null]
+  const preview=sevenArtPreview(fight,a,'piercingShot',b)
+  assert.deepEqual(preview.map(r=>r.target.id),[b.id,c.id])
+  assert.ok(useSevenArt(fight,a,'piercingShot',b))
+  assert.deepEqual(preview.map(r=>r.damage),[b.hp-b.currentHP,c.hp-c.currentHP])
+})
+
+test('쇄진·견제·관창·봉격은 피격 부대에 각각 정해진 상태이상을 부여한다',()=>{
+  const cases=[['조인','shieldPin','pin',1],['관우','spearSlow','move',-1],['관우','spearBreak','defense',-15],['조인','sealStrike','noCounter',1]]
+  for(const [name,id,kind,value] of cases) {
+    const a=unit(name,'ally',2), b=unit('등무','enemy',3), fight=arena(a,b)
+    a.seven.loadout.arts=[id,null]
+    assert.ok(useSevenArt(fight,a,id,b),id)
+    assert.equal(sevenEffect(b,kind),value,id)
+  }
+})
+
+test('위압은 확률형 고정 공격 약화이며 진정은 부대 상태 전체를 정화한다',()=>{
+  const a=unit('곽가','ally',1), b=unit('등무','enemy',2), c=unit('고승','enemy',3)
+  const fight=arena(a,b,c)
+  a.seven.loadout.arts=['intimidate',null]
+  c.seven.loadout.arts=['calm',null]
+  assert.ok(useSevenArt(fight,a,'intimidate',b,()=>0))
+  assert.equal(sevenEffect(b,'attack'),-15)
+  for(const [kind,value] of [['defense',-15],['move',-1],['pin',1],['confusion',1],['silence',1],['noCounter',1],['mark',10]]) {
+    addSevenEffect(fight,a,b,kind,value)
+  }
+  addSevenEffect(fight,c,b,'guard',10)
+  assert.ok(useSevenArt(fight,c,'calm',b))
+  assert.deepEqual(b.seven.effects.map(e=>e.kind),['guard'])
+  assert.equal(sevenEffect(b,'guard'),10)
+  addSevenEffect(fight,a,b,'confusion',1)
+  assert.equal(sevenEffect(b,'confusion'),0)
+})
+
+test('구원은 아군 인접 가능한 칸으로 이동해 두 부대를 보호하고 이탈은 안전한 빈칸으로 끝난다',()=>{
+  const a=unit('조인','ally',1), b=unit('유비','ally',3), c=unit('등무','enemy',4)
+  const fight=arena(a,b,c)
+  a.seven.loadout.arts=['shieldRescue',null]
+  assert.ok(sevenArtTargets(fight,a,'shieldRescue').some(p=>p.x===b.x&&p.y===b.y))
+  assert.ok(useSevenArt(fight,a,'shieldRescue',b))
+  assert.ok(sevenEffect(a,'guard')>0 && sevenEffect(b,'guard')>0)
+  assert.equal(a.done,true)
+  const rider=unit('조운','ally',2), enemy=unit('등무','enemy',3), retreat=arena(rider,enemy)
+  rider.seven.loadout.arts=['cavalryRetreat',null]
+  const aim=sevenArtTargets(retreat,rider,'cavalryRetreat')[0]
+  assert.ok(aim)
+  assert.ok(useSevenArt(retreat,rider,'cavalryRetreat',aim))
+  assert.deepEqual([rider.x,rider.y],[aim.x,aim.y])
+  assert.ok(rider.seven.moved>=1 && rider.seven.moved<=2)
+  assert.equal(rider.done,true)
+})
+
+test('추가 공격 특기는 이동·거리·반격·약화·복수 대상 조건에 따라 피해 유형별로 발동한다',()=>{
+  const a=unit('관우','ally',1), b=unit('등무','enemy',3), fight=arena(a,b)
+  const cases=[
+    ['advance',{school:'physical'},()=>{a.seven.moved=2},1.15],
+    ['marksman',{school:'physical'},()=>{},1.15],
+    ['counterStrike',{counter:true},()=>{},1.20],
+    ['tactician',{school:'strategy'},()=>addSevenEffect(fight,a,b,'attack',-15),1.15],
+    ['chainStrategy',{school:'strategy',targets:2},()=>{},1.10],
+    ['loneWolf',{school:'strategy'},()=>{},1.15],
+  ]
+  for(const [id,ctx,prepare,ratio] of cases) {
+    a.seven.loadout.traits=[null,null]; prepare()
+    const base=sevenDamage(fight,a,b,ctx)
+    a.seven.loadout.traits=[id,null]
+    assert.ok(Math.abs(sevenDamage(fight,a,b,ctx)-base*ratio)<2,id)
+  }
+  a.seven.loadout.traits=['advance',null]
+  const boosted=sevenDamage(fight,a,b,{school:'strategy'})
+  a.seven.loadout.traits=[null,null]
+  assert.equal(sevenDamage(fight,a,b,{school:'strategy'}),boosted)
 })

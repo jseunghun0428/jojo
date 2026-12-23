@@ -246,11 +246,15 @@ function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch }: {
     <p className="unit-stats">이동 {movementLimit(unit)} · 사거리 {attackRangeLabel(unit, grid)}</p>
     {unit.seven && unit.seven.effects.length > 0 && <p className="unit-stats seven-effects">
       {unit.seven.effects.map((effect, index) => {
-        const label = ({ attack: '공격', defense: '방어', guard: '피해 감소', move: '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', confusion: '혼란 (행동·반격 불가, 방어력 -10%)', noCounter: '반격 봉쇄', mark: '표식', link: '연결', protect: '호위' }[effect.kind])
-        const amount = ['pin','immune','confusion','noCounter'].includes(effect.kind) ? ''
+        const label = ({ attack: effect.value < 0 ? '동요 (물리 공격)' : '공격', defense: effect.value < 0 ? '방어약화 (물리 방어)' : '방어', guard: '피해 감소', move: effect.value < 0 ? '둔화 (이동력)' : '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', confusion: '혼란 (행동·반격 불가, 방어력 -10%)', noCounter: '봉쇄 (반격 불가)', mark: '표식 (다른 아군의 피해)', link: '연결', protect: '호위', strategyDamage: '책략 피해', silence: '봉책 (책략 전법 불가)' }[effect.kind])
+        const amount = ['pin','immune','confusion','noCounter','silence'].includes(effect.kind) ? ''
           : ` ${effect.value > 0 ? '+' : ''}${effect.value}${effect.kind === 'move' ? '칸' : '%'}`
         return <span key={index}>{label}{amount} · {effect.until - unit.seven!.turn >= 2 ? '다음 2턴 동안' : effect.until > unit.seven!.turn ? '다음 행동까지' : '이번 행동까지'}</span>
       })}
+    </p>}
+    {unit.seven && Object.values(unit.seven.statusImmuneUntil ?? {}).some(until => until >= unit.seven!.turn) && <p className="unit-stats seven-effects">
+      {Object.entries(unit.seven.statusImmuneUntil ?? {}).filter(([, until]) => until >= unit.seven!.turn).map(([kind]) =>
+        <span key={kind}>{kind === 'confusion' ? '혼란' : kind === 'pin' ? '저지' : '봉책'} 면역 · 다음 차례 종료까지</span>)}
     </p>}
     {unit.seven && <details className="ability-status" onToggle={event => {
       const details = event.currentTarget
@@ -403,6 +407,8 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
   const strategy = active && selectedArt && target ? strategyPreviews(battle, active, selectedArt, target) : []
   const troopArt = active && selectedArt && target ? troopArtPreviews(battle, active, selectedArt, target) : []
   const sevenPreview = active && selectedSeven && tile ? sevenArtPreview(battle, active, selectedSeven, tile) : []
+  const previewSevenArt = active?.seven && selectedSeven ? sevenArts(active.name, active.seven).find(row => row.id === selectedSeven)?.art : undefined
+  const statusChanceName = previewSevenArt?.effects?.silence ? '봉책' : (previewSevenArt?.effects?.attack ?? 0) < 0 ? '동요' : '혼란'
   const forecast = !selectedSeven && !selectedArt && active && target && targets.has(target.id)
     ? forecastAttack(battle, active, target) : null
 
@@ -504,7 +510,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
   const detailUnit = (inspected && unitAt(battle, inspected)) || selected || automated
   const danger = allies.some(u => u.captain && u.currentHP <= u.hp * .3)
   const predictions = sevenPreview.map(({ target, damage, perHit, chance }) => ({
-    point: target, text: damage ? `${perHit ? '1타 ' : ''}−${damage}${chance !== undefined ? ' 혼란 '+chance+'%' : ''}` : chance !== undefined ? `혼란 ${chance}%` : '지원·약화',
+    point: target, text: damage ? `${perHit ? '1타 ' : ''}−${damage}${chance !== undefined ? ' '+statusChanceName+' '+chance+'%' : ''}` : chance !== undefined ? `${statusChanceName} ${chance}%` : '지원·약화',
   }))
   if (forecast && target) predictions.push({ point: target,
     text: `−${forecast.damage} · ${forecast.hit}%\n잔여 ${Math.max(0,target.currentHP-forecast.damage)}${forecast.counter ? ' · 반격 가능' : ''}` })
@@ -640,7 +646,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       <div className="terrain-status">
         {!data.expedition && <span>목표 · {objective}</span>}
         <strong>지형 {terrainName ?? '—'}{tileBurning && ' · 화계'}{tile && battle.flooded?.some(p=>key(p)===key(tile)) && ' · 수상 (공격력 -15%)'}</strong>
-        {sevenPreview.map(({ target, damage, perHit, chance, recovery }) => <span key={target.id}>{target.name}{damage > 0 ? ` · ${perHit ? '첫 타격' : '예상'} 피해 ${damage}` : chance === undefined ? ' · 지원/약화 대상' : ''}{chance !== undefined && ` · 혼란 성공률 ${chance}%`}{recovery !== undefined && ` · 예상 회복 ${recovery}`}</span>)}
+        {sevenPreview.map(({ target, damage, perHit, chance, recovery }) => <span key={target.id}>{target.name}{damage > 0 ? ` · ${perHit ? '첫 타격' : '예상'} 피해 ${damage}` : chance === undefined ? ' · 지원/약화 대상' : ''}{chance !== undefined && ` · ${statusChanceName} 성공률 ${chance}%`}{recovery !== undefined && ` · 예상 회복 ${recovery}`}</span>)}
         {support && target && 'energy' in support && <span>{target.name} · 기력 {support.energy! > 0 ? '+' : ''}{support.energy}</span>}
         {support && target && 'hp' in support && <span>{target.name} · 병력 +{support.hp}</span>}
         {support && target && 'cleanse' in support && <span>{target.name} · {support.cleanse} 해제</span>}
