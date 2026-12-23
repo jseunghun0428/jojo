@@ -1,4 +1,4 @@
-import { BASE_MORALE, emptySlots, enemySlots, sevenOfficers } from './seven-abilities.ts'
+import { BASE_MORALE, enemySlots, resolveSevenSlots, sevenOfficers } from './seven-abilities.ts'
 import type { Research } from './research.ts'
 import type { CampaignData } from './jo-game.ts'
 import type { Stage } from './data.ts'
@@ -173,7 +173,7 @@ export function prepareExpedition(battle: Battle, stage: Stage, state: Campaign)
       : Math.floor(distributed / enemyCount) + Number(enemyIndex++ < distributed % enemyCount)
         + (unit.name === chief ? chiefExtra : 0)
     unit.hp = unit.currentHP = Math.min(OFFICER_TROOPS, max)
-    prepareSevenUnit(unit, ally ? state.abilityLoadouts?.[unit.id] ?? emptySlots() : enemySlots(unit.name, stage.number))
+    prepareSevenUnit(unit, ally ? resolveSevenSlots(unit.name, stage.number, state.abilityLoadouts?.[unit.id]) : enemySlots(unit.name, stage.number))
     unit.seven!.ranked = true
   }
 }

@@ -6,7 +6,7 @@ import { officers } from '../src/data.ts'
 import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
 import { battleAttributes, canCounter, forecastAttack, initiativeQueue, movementLimit, reachable, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
-import { baseSkills, defaultSevenLoadout, sevenArtDescription, sevenArtKind, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
+import { assignedSlots, baseSkills, defaultSevenLoadout, resolveSevenSlots, sevenArtDescription, sevenArtKind, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
 import { disruptionChance, addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, hasTroopAdvantage, lateBattleMultiplier, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
 
 const empty = () => ({ traits: [null,null], arts: [null,null] })
@@ -79,6 +79,8 @@ test('sub slots support removal, reject duplicates and class mismatch, and lock 
   const removed={traits:[null,'medicine'],arts:['heal',null]}
   assert.equal(reduce(state,{type:'abilityLoadout',id,loadout:removed}),state)
   state={...state,stock:{traits:{medicine:2},arts:{heal:2,charge:1}}}
+  assert.equal(reduce(state,{type:'abilityLoadout',id,loadout:removed}),state)
+  state={...state,phase:'camp',stage:30}
   state=reduce(state,{type:'abilityLoadout',id,loadout:removed})
   assert.deepEqual(state.abilityLoadouts[id],removed)
   for(const invalid of [
@@ -88,7 +90,9 @@ test('sub slots support removal, reject duplicates and class mismatch, and lock 
     {traits:['__proto__',null],arts:[null,null]},
   ]) assert.equal(reduce(state,{type:'abilityLoadout',id,loadout:invalid}),state)
   const battle=reduce(state,{type:'deploy'})
-  assert.deepEqual(battle.battle.units.find(u=>u.id===id).seven.loadout,removed)
+  const unit=battle.battle.units.find(u=>u.id===id)
+  assert.deepEqual(unit.seven.loadout,resolveSevenSlots(unit.name,31,removed))
+  assert.notDeepEqual(unit.seven.loadout,assignedSlots(unit.name,31))
   assert.equal(reduce(battle,{type:'abilityLoadout',id,loadout:empty()}),battle)
 })
 

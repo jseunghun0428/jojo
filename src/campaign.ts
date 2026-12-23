@@ -14,7 +14,7 @@ import { studies, tiers, unlockedTier, studyCost, removeRetiredStudies, recruitC
 import type { SpoilCounts } from './expedition.ts'
 import { openingIds, suggestedIds, termsFor } from './seven-ranks.ts'
 import { canEquip, draw, emptyStock, mergeAssaultTraits, retireRemovedArts, type Kind, type Stock } from './training.ts'
-import { baseSkills, makeSevenState, sevenOfficers, validSevenLoadout } from './seven-abilities.ts'
+import { assignedSkills, enemySlots, resolveSevenSlots, sevenOfficers, validSevenLoadout } from './seven-abilities.ts'
 import type { SevenLoadout } from './seven-abilities.ts'
 import { beginSevenTurn, prepareSevenUnit } from './seven-combat.ts'
 
@@ -487,7 +487,7 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web', strict = fal
               delete unit.treasure
             }
           }
-          // Credit explicitly saved equipment once. Keep an ongoing pre-rank battle intact.
+          // Credit explicitly saved equipment once. Assigned default slots do not consume stock.
           retireRemovedArts(save)
           mergeAssaultTraits(save)
           const migrateStock = !save.stock
@@ -500,12 +500,12 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web', strict = fal
               delete save.abilityLoadouts![id]
               continue
             }
-            const base = baseSkills(name)
+            const assigned = assignedSkills(name)
             for (const kind of ['traits','arts'] as const) {
               slots[kind].forEach((key, i) => {
                 if (!key) return
                 if (migrateStock) save.stock![kind][key] = (save.stock![kind][key] ?? 0) + 1
-                if (key === (kind === 'traits' ? base.traitId : base.artId)) slots[kind][i] = null
+                if (assigned[kind].includes(key)) slots[kind][i] = null
               })
             }
           }
@@ -514,17 +514,16 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web', strict = fal
               if (!sevenOfficers[unit.name]) continue
               const existing = unit.seven
               const origin = unit.sevenOrigin
-              prepareSevenUnit(unit, unit.side === 'ally' ? save.abilityLoadouts?.[unit.id] : undefined)
+              const resolved = unit.side === 'ally'
+                ? resolveSevenSlots(unit.name, save.stage, save.abilityLoadouts?.[unit.id])
+                : enemySlots(unit.name, save.stage)
+              prepareSevenUnit(unit, resolved)
               if (origin) unit.sevenOrigin = origin
-              if (existing && validSevenLoadout(unit.name, existing.loadout) && Array.isArray(existing.effects)
+              if (existing && Array.isArray(existing.effects)
                 && existing.cooldowns && existing.daily && Number.isInteger(existing.turn) && existing.turn >= 0) {
-                unit.seven = { ...makeSevenState(unit.name, existing.loadout), ...existing }
+                unit.seven = { ...unit.seven!, ...existing, loadout: resolved }
               }
               unit.seven!.ranked = true
-              const fixedArt = baseSkills(unit.name).artId
-              const fixedTrait = baseSkills(unit.name).traitId
-              unit.seven!.loadout.traits = unit.seven!.loadout.traits.map(id => id === fixedTrait ? null : id) as SevenLoadout['traits']
-              unit.seven!.loadout.arts = unit.seven!.loadout.arts.map(id => id === fixedArt ? null : id) as SevenLoadout['arts']
             }
             resumeInitiativeBattle(save.battle)
             const active = save.battle.units.find(unit => unit.id === save.battle!.initiative?.order[save.battle!.initiative.index])

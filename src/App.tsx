@@ -28,8 +28,8 @@ import { ExpeditionTitle } from './ExpeditionTitle.tsx'
 import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, expeditionCampaign, isLateRegularStage, enemyResearchFor, TROOP_LIMIT, troopBudget, troopCapacity } from './expedition.ts'
 import { studies, studyIds, tiers, unlockedTier, studyCost, recruitCounts, recruitCost } from './research.ts'
 import { openingIds, termsFor, gradeOf } from './seven-ranks.ts'
-import { available, drawPrice, pools } from './training.ts'
-import { moraleBand, baseSkills, emptySlots, sevenArtDescription, sevenArtKind, sevenArtKinds, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
+import { abilityStage, available, drawPrice, pools } from './training.ts'
+import { moraleBand, assignedSkills, baseSkills, emptySlots, resolveSevenSlots, unlockedExtraSlots, sevenArtDescription, sevenArtKind, sevenArtKinds, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
 import type { SevenClass, SevenLoadout } from './seven-abilities.ts'
 import { lateBattleFactors, lateBattleMultiplier, lateBattleStart, sevenArtArea, sevenArtPreview, sevenArtTargets } from './seven-combat.ts'
 
@@ -108,7 +108,11 @@ function Draft({ state, dispatch, data }: ScreenProps) {
 function SevenAbilityEditor({ id, state, dispatch }: Pick<ScreenProps, 'state' | 'dispatch'> & { id: string }) {
   const name = officerById[id].name, officer = sevenOfficers[name]
   const base = baseSkills(name)
+  const assigned = assignedSkills(name)
   const loadout = state.abilityLoadouts?.[id] ?? emptySlots()
+  const stage = abilityStage(state)
+  const unlocked = unlockedExtraSlots(stage)
+  const effective = resolveSevenSlots(name, stage, loadout)
   const change = (kind: keyof SevenLoadout, slot: number, value: string) => {
     const next: SevenLoadout = { traits: [...loadout.traits], arts: [...loadout.arts] }
     next[kind][slot] = value || null
@@ -118,23 +122,42 @@ function SevenAbilityEditor({ id, state, dispatch }: Pick<ScreenProps, 'state' |
     <summary>특기·전법 편성 · {base.trait.name} / {base.art.name}</summary>
     <p><strong>특기 1 · {base.traitId ? "공용 고정" : "미배정"} · {base.trait.name}</strong><small>{base.trait.description}</small></p>
     <p><strong>전법 1 · 공용 고정 · {base.art.name}</strong><small>{sevenArtDescription(base.art)}</small></p>
-    <small>야영지 수련소에서 획득한 능력만 추가할 수 있습니다. 해제하면 보관함으로 돌아갑니다.</small>
-    {(['traits', 'arts'] as const).map(kind => <fieldset key={kind}><legend>추가 {kind === 'traits' ? '특기' : '전법'} · 2칸</legend>
-      {loadout[kind].map((selected, slot) => <label key={slot}>{kind === 'traits' ? '특기' : '전법'} {slot + 2}
-        <select aria-label={`${name} 서브 ${kind === 'traits' ? '특기' : '전법'} ${slot + 2}`} value={selected ?? ''}
-          onChange={event => change(kind, slot, event.target.value)}>
-          <option value="">장착 안 함</option>
-          {Object.entries(kind === 'traits' ? subTraits : subArts).filter(([key, item]) =>
-            key !== (kind === 'traits' ? base.traitId : base.artId) &&
-            (key === selected || available(state,kind,key) > 0) &&
-            (!('troop' in item) || !item.troop || item.troop === officer.troop))
-            .map(([key, item]) => <option key={key} value={key} disabled={loadout[kind].some((value, index) => index !== slot && value === key)}>
-              {kind==='arts' && `[${sevenArtKind(subArts[key])}] `}{item.name}{'cooldown' in item ? ` · ${item.cooldown}턴` : ''}{'troop' in item && item.troop ? ` · ${sevenClasses[item.troop as SevenClass].name}` : ''}
-            </option>)}
-        </select>
-        <small>{selected ? kind === 'traits' ? subTraits[selected].description : sevenArtDescription(subArts[selected]) : '빈 슬롯'}</small>
-      </label>)}
-    </fieldset>)}
+    <small>2번은 11전, 3번은 31전에 기본 능력을 무료로 해금합니다. 해금된 칸은 수련소에서 얻은 능력으로 교체하거나 기본 능력으로 복구할 수 있습니다.</small>
+    {(['traits', 'arts'] as const).map(kind => {
+      const label = kind === 'traits' ? '특기' : '전법'
+      const items = kind === 'traits' ? subTraits : subArts
+      const description = (key: string) => kind === 'traits' ? subTraits[key].description : sevenArtDescription(subArts[key])
+      return <fieldset key={kind}><legend>추가 {label} · {unlocked}/2 해금</legend>
+        {loadout[kind].map((selected, slot) => {
+          const defaultId = assigned[kind][slot + 1]
+          const active = effective[kind][slot]
+          const locked = slot >= unlocked
+          return <label key={slot}>{label} {slot + 2}{locked && ` · ${slot === 0 ? 11 : 31}전 해금 예정`}
+            {locked ? <>
+              <strong>기본 예정 · {items[defaultId].name}</strong>
+              <small>{description(defaultId)}</small>
+              {selected && <>
+                <small>보관 중인 교체 능력 · {items[selected].name} (해금 후 적용)</small>
+                <button type="button" className="secondary" onClick={() => change(kind, slot, '')}>교체 능력 반환</button>
+              </>}
+            </> : <>
+              <select aria-label={`${name} 추가 ${label} ${slot + 2}`} value={selected ?? ''}
+                onChange={event => change(kind, slot, event.target.value)}>
+                <option value="">기본 · {items[defaultId].name}</option>
+                {Object.entries(items).filter(([key, item]) =>
+                  !assigned[kind].includes(key) &&
+                  (key === selected || available(state,kind,key) > 0) &&
+                  (!('troop' in item) || !item.troop || item.troop === officer.troop))
+                  .map(([key, item]) => <option key={key} value={key} disabled={loadout[kind].some((value, index) => index !== slot && value === key)}>
+                    {kind==='arts' && `[${sevenArtKind(subArts[key])}] `}{item.name}{'cooldown' in item ? ` · ${item.cooldown - 1}턴` : ''}{'troop' in item && item.troop ? ` · ${sevenClasses[item.troop as SevenClass].name}` : ''}
+                  </option>)}
+              </select>
+              <small>{active && description(active)}</small>
+            </>}
+          </label>
+        })}
+      </fieldset>
+    })}
   </details>
 }
 
@@ -229,7 +252,7 @@ function researchSummary(research: NonNullable<Battle['enemyResearch']>) {
   return studyIds.filter(id => research[id]).map(id => studies[id].name + ' Lv.' + research[id]).join(' · ') || '없음'
 }
 
-function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch }: { battle: Battle; enemyResearch?: Battle['enemyResearch']; unit: Unit; map: readonly string[]; terrainNames?: string[]; grid?: Battle['grid'] }) {
+function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch, stageNumber }: { battle: Battle; enemyResearch?: Battle['enemyResearch']; unit: Unit; map: readonly string[]; terrainNames?: string[]; grid?: Battle['grid']; stageNumber: number }) {
   const status = controlStatus(unit)
   const { attack, defense } = physicalStats(unit,battle)
   const terrain = terrainAt(map, unit)
@@ -264,8 +287,9 @@ function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch }: {
       <summary>특기·전법 상세 · {sevenArts(unit.name, unit.seven).map(({ id, art }) => `${art.name} ${unit.seven!.cooldowns[id] || '준비'}`).join(' / ')}</summary>
       {unit.seven.ranked ? <p><Rank name={unit.name} />특기 1 · {baseSkills(unit.name).trait.name}<small>{baseSkills(unit.name).trait.description}</small></p>
         : <p>특기 1 · 없음</p>}
-      {unit.seven.loadout.traits.map((id, slot) => <p key={slot}>특기 {slot + 2} · {id ? subTraits[id].name : '없음'}{id && <small>{subTraits[id].description}</small>}</p>)}
-      {sevenArts(unit.name, unit.seven).map(({ id, art }) => <p key={id}>{art.name} · {(unit.seven!.cooldowns[id] ?? 0) > 0 ? `남은 ${unit.seven!.cooldowns[id]}턴` : '사용 가능'}<small>{sevenArtDescription(art)}</small></p>)}
+      {unit.seven.loadout.traits.map((id, slot) => <p key={slot}>특기 {slot + 2} · {id ? subTraits[id].name : unit.seven!.ranked && slot >= unlockedExtraSlots(stageNumber) ? `${slot === 0 ? 11 : 31}전 해금 예정` : '없음'}{id && <small>{subTraits[id].description}</small>}</p>)}
+      {sevenArts(unit.name, unit.seven).map(({ id, art }, index) => <p key={id}>{unit.seven!.ranked && `전법 ${index + 1} · `}{art.name} · {(unit.seven!.cooldowns[id] ?? 0) > 0 ? `남은 ${unit.seven!.cooldowns[id]}턴` : '사용 가능'}<small>{sevenArtDescription(art)}</small></p>)}
+      {unit.seven.ranked && unit.seven.loadout.arts.map((id, slot) => !id && slot >= unlockedExtraSlots(stageNumber) && <p key={slot}>전법 {slot + 2} · {slot === 0 ? 11 : 31}전 해금 예정</p>)}
       {unit.side === 'enemy' && enemyResearch && <p>적군 연구 · {researchSummary(enemyResearch)}</p>}
       <p>전투 중 회복 {unit.seven.healed}/{Math.floor(unit.hp * .2)}명</p>
 
@@ -595,7 +619,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       {!battle.result && !showLog && <div className="recent-log">{battle.log.slice(-3).map((line,i) => <div key={i}>{line}</div>)}</div>}
       {!battle.result && detailUnit && <aside className="unit-panel">
         <button onClick={() => setCompact(!compact)}>{compact ? detailUnit.name + ' 상세 ▾' : '접기 ▴'}</button>
-        {!compact && <div className="battle-status"><UnitDetails battle={battle} enemyResearch={battle.enemyResearch} unit={detailUnit} map={battle.map} terrainNames={stage.jo?.terrainNames} grid={battle.grid} /></div>}
+        {!compact && <div className="battle-status"><UnitDetails battle={battle} enemyResearch={battle.enemyResearch} unit={detailUnit} map={battle.map} terrainNames={stage.jo?.terrainNames} grid={battle.grid} stageNumber={stage.number} /></div>}
       </aside>}
     </div>
     {acting && <ol className="initiative-queue" aria-label="부대 행동 순서">
@@ -732,7 +756,7 @@ function Training({state,dispatch}: Pick<ScreenProps,'state'|'dispatch'>) {
     })}</div>
     <p role="status">{last && <>최근 획득 · {last.ids.map(id=>pools[last.kind][id].name).join(' / ')}</>}</p>
     <h3>보관함 · 사용 가능 / 총 보유</h3>
-    <p>출전 편성에서 장수별로 장착하세요. 해제하면 반환됩니다. 이름을 누르면 효과를 볼 수 있습니다.</p>
+    <p>능력은 해금 전에 획득할 수 있습니다. 출전 편성에서 11전·31전에 해금된 칸에 장착하고, 기본 능력으로 복구하면 교체 능력을 보관함에 돌려줍니다. 이름을 누르면 효과를 볼 수 있습니다.</p>
     {kind==='arts' && <div className="camp-tabs" role="group" aria-label="보관함 전법 종류">
       {['전체',...sevenArtKinds].map(label=><button key={label} aria-pressed={category===label}
         onClick={()=>setCategory(label)}>{label}</button>)}
@@ -743,7 +767,7 @@ function Training({state,dispatch}: Pick<ScreenProps,'state'|'dispatch'>) {
       const worn = state.roster.filter(key=>state.abilityLoadouts?.[key]?.[kind].includes(id))
       return <details key={id}><summary><b>{available(state,kind,id)} / {total}</b>{kind==='arts' && `[${sevenArtKind(subArts[id])}] `}{item.name}{troop && ' · '+sevenClasses[troop].name}</summary>
         <p>{kind==='traits'?subTraits[id].description:sevenArtDescription(subArts[id])}</p>
-        {!!worn.length && <small>장착 · {worn.map(key=>officerById[key].name).join(', ')}</small>}</details>
+        {!!worn.length && <small>교체 등록 · {worn.map(key=>officerById[key].name).join(', ')}</small>}</details>
     })}</div>
   </section>
 }

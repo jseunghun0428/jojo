@@ -1,6 +1,6 @@
 import type { Campaign } from './campaign.ts'
-import { officerById } from './data.ts'
-import { baseSkills, subTraits, subArts, type SevenLoadout } from './seven-abilities.ts'
+import { officerById, STAGE_COUNT } from './data.ts'
+import { assignedSkills, baseSkills, subTraits, subArts, unlockedExtraSlots, type SevenLoadout } from './seven-abilities.ts'
 
 export type Kind = keyof SevenLoadout
 export type Stock = Record<Kind, Record<string, number>>
@@ -72,10 +72,19 @@ export function available(state: Campaign, kind: Kind, key: string, except?: str
   return (state.stock?.[kind][key] ?? 0) - state.roster.filter(id =>
     id !== except && state.abilityLoadouts?.[id]?.[kind].includes(key)).length
 }
+// The camp after a clear prepares the very next battle.
+export function abilityStage(state: Campaign) {
+  return state.phase === 'camp' ? Math.min(STAGE_COUNT, state.stage + 1) : state.stage
+}
 export function canEquip(state: Campaign, id: string, value: SevenLoadout) {
-  const base = baseSkills(officerById[id].name)
-  return value.traits.every(key => !key || key !== base.traitId && available(state,'traits',key,id) > 0)
-    && value.arts.every(key => !key || key !== base.artId && available(state,'arts',key,id) > 0)
+  const assigned = assignedSkills(officerById[id].name)
+  const unlocked = unlockedExtraSlots(abilityStage(state))
+  const previous = state.abilityLoadouts?.[id]
+  return (['traits','arts'] as const).every(kind => value[kind].every((key, slot) => {
+    if (!key) return true
+    if (slot >= unlocked) return key === previous?.[kind][slot]
+    return !assigned[kind].includes(key) && available(state,kind,key,id) > 0
+  }))
 }
 export function draw(state: Campaign, kind: Kind, rolls: number[]): Campaign {
   if (state.phase !== 'camp' || !Object.hasOwn(pools,kind) || ![1,5,10].includes(rolls.length)

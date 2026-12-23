@@ -505,6 +505,147 @@ const fixed: Record<string, [trait: string, art: string]> = {
   한호: ['physician','heal'], 장호: ['cooperate','thrust'], 진태: ['guardian','shieldWall'],
   악침: ['advance','spearBreak'], 하후패: ['advance','cavalryRush'],
 }
+
+// Approved second and third slots, in order: two traits followed by two arts.
+const assignedExtras: Record<string, [string, string, string, string]> = {
+  조조: ['strategist','aide','lightning','calm'],
+  관우: ['armorPierce','heartCapture','spearBreak','spearWall'],
+  하후연: ['haste','marksman','piercingShot','markShot'],
+  곽가: ['strategist','haste','disrupt','sealStrategy'],
+  조인: ['formationGuard','cooperate','shieldPin','sealStrike'],
+  장료: ['cooperate','order','cavalryRush','inspire'],
+  우금: ['iron','guardian','shieldPin','calm'],
+  순욱: ['aide','insight','advise','calm'],
+  전위: ['vigilance','heartCapture','shieldRescue','escort'],
+  허저: ['assault','counterStrike','convert','escort'],
+  서황: ['order','formationGuard','spearBreak','spearSlow'],
+  장합: ['trail','vigilance','charge','cavalryRetreat'],
+  등애: ['strategist','tactician','water','sealStrategy'],
+  문빙: ['formationGuard','counterStrike','shieldWall','strike'],
+  만총: ['clearMind','guardian','defend','intimidate'],
+  조홍: ['vigilance','cooperate','defend','sealStrike'],
+  하후돈: ['iron','counterStrike','escort','sealStrike'],
+  조운: ['vigilance','calm','charge','cavalryRetreat'],
+  장비: ['grit','counterStrike','spearWall','sealStrike'],
+  마초: ['assault','armorPierce','cavalryRush','mountedShot'],
+  감녕: ['trail','pursuit','mountedShot','water'],
+  주태: ['vigilance','elated','sealStrike','shieldRescue'],
+  능통: ['vigilance','advance','spearBreak','spearSlow'],
+  손책: ['advance','rally','spearBreak','inspire'],
+  황충: ['assault','armorPierce','longShot','piercingShot'],
+  태사자: ['vigilance','cooperate','longShot','markShot'],
+  한당: ['cooperate','prepare','piercingShot','encourage'],
+  정봉: ['assault','haste','sealStrike','fireArrow'],
+  서성: ['fireproof','aide','extinguish','shieldPin'],
+  장임: ['armorPierce','formationGuard','piercingShot','sealStrike'],
+  장익: ['order','cooperate','encourage','shieldRescue'],
+  엄안: ['counterStrike','clearMind','shieldPin','strike'],
+  제갈량: ['strategist','clearMind','water','advise'],
+  사마의: ['insight','strategist','sealStrategy','water'],
+  주유: ['strategist','fireproof','water','inspire'],
+  육손: ['calm','chainStrategy','intimidate','water'],
+  가후: ['vigilance','strategist','sealStrategy','intimidate'],
+  방통: ['tactician','insight','water','sealStrategy'],
+  노숙: ['rally','guardian','inspire','defend'],
+  서서: ['clearMind','haste','lightning','calm'],
+  조창: ['elated','counterStrike','thrust','encourage'],
+  조비: ['aide','rally','inspire','sealStrategy'],
+  악진: ['advance','order','spearSlow','sealStrike'],
+  이전: ['cooperate','insight','markShot','defend'],
+  순유: ['tactician','vigilance','sealStrategy','advise'],
+  정욱: ['strategist','order','intimidate','lightning'],
+  유엽: ['chainStrategy','prepare','piercingShot','extinguish'],
+  유비: ['rally','aide','inspire','escort'],
+  위연: ['trail','heartCapture','spearBreak','strike'],
+  법정: ['tactician','haste','rock','intimidate'],
+  초선: ['rally','clearMind','intimidate','calm'],
+  강유: ['strategist','tactician','disrupt','rock'],
+  장각: ['rally','chainStrategy','inspire','lightning'],
+  정원지: ['vigilance','advance','spearSlow','encourage'],
+  등무: ['vigilance','formationGuard','sealStrike','shieldPin'],
+  고승: ['aide','order','longShot','calm'],
+  장만성: ['cooperate','order','sweep','spearSlow'],
+  관해: ['heartCapture','grit','thrust','spearWall'],
+  배원소: ['assault','vigilance','charge','mountedShot'],
+  주창: ['assault','vigilance','defend','strike'],
+  파재: ['chainStrategy','vigilance','fireArrow','extinguish'],
+  팽탈: ['formationGuard','vigilance','sweep','spearSlow'],
+  하의: ['cooperate','calm','shieldPin','encourage'],
+  황소: ['marksman','vigilance','longShot','extinguish'],
+  한충: ['iron','order','encourage','sealStrike'],
+  손중: ['order','cooperate','sealStrike','encourage'],
+  장량: ['guardian','calm','sweep','defend'],
+  엄정: ['counterStrike','prepare','escort','strike'],
+  장보: ['strategist','clearMind','intimidate','advise'],
+  이각: ['loneWolf','assault','charge','cavalryRetreat'],
+  곽사: ['advance','armorPierce','charge','mountedShot'],
+  번조: ['order','counterStrike','spearWall','sealStrike'],
+  장제: ['aide','haste','cavalryRetreat','calm'],
+  호진: ['iron','vigilance','spearWall','strike'],
+  화웅: ['pursuit','grit','convert','spearBreak'],
+  이숙: ['strategist','insight','water','advise'],
+  서영: ['cooperate','order','mountedShot','sealStrike'],
+  동민: ['formationGuard','vigilance','shieldWall','sealStrike'],
+  우보: ['order','iron','shieldPin','escort'],
+  여포: ['counterStrike','assault','cavalryRush','charge'],
+  왕방: ['prepare','counterStrike','spearSlow','escort'],
+  동탁: ['vigilance','assault','convert','encourage'],
+  이유: ['clearMind','strategist','rock','intimidate'],
+  진궁: ['strategist','tactician','disrupt','water'],
+  장막: ['guardian','clearMind','defend','intimidate'],
+  장초: ['aide','guardian','defend','encourage'],
+  고순: ['order','counterStrike','shieldWall','shieldPin'],
+  장패: ['advance','clearMind','sweep','spearSlow'],
+  안량: ['pursuit','vigilance','convert','cavalryRush'],
+  곽도: ['insight','rally','sealStrategy','inspire'],
+  순우경: ['vigilance','guardian','defend','sealStrike'],
+  고람: ['iron','armorPierce','spearWall','sweep'],
+  문추: ['elated','grit','breakthrough','sealStrike'],
+  유벽: ['aide','insight','defend','shieldPin'],
+  한맹: ['cooperate','iron','defend','charge'],
+  저수: ['clearMind','aide','sealStrategy','heal'],
+  여광: ['formationGuard','order','spearBreak','spearSlow'],
+  심배: ['clearMind','aide','defend','intimidate'],
+  봉기: ['strategist','calm','lightning','sealStrategy'],
+  한거자: ['fireproof','prepare','sealStrike','extinguish'],
+  여위황: ['assault','vigilance','longShot','sealStrike'],
+  원담: ['loneWolf','vigilance','mountedShot','cavalryRetreat'],
+  원희: ['order','cooperate','encourage','longShot'],
+  원상: ['order','aide','encourage','escort'],
+  원소: ['aide','guardian','defend','advise'],
+  여상: ['cooperate','vigilance','sweep','spearWall'],
+  채모: ['strategist','formationGuard','water','defend'],
+  유종: ['order','medicine','heal','calm'],
+  괴월: ['medicine','strategist','heal','sealStrategy'],
+  장윤: ['cooperate','prepare','fireArrow','markShot'],
+  부손: ['insight','strategist','lightning','calm'],
+  조순: ['cooperate','haste','breakthrough','inspire'],
+  하후은: ['armorPierce','grit','sealStrike','defend'],
+  모개: ['medicine','guardian','heal','defend'],
+  조진: ['formationGuard','rally','defend','inspire'],
+  하후무: ['calm','prepare','defend','calm'],
+  곽회: ['marksman','vigilance','fireArrow','markShot'],
+  비요: ['haste','guardian','cavalryRush','defend'],
+  대릉: ['calm','counterStrike','spearBreak','spearSlow'],
+  마준: ['aide','fireproof','extinguish','shieldPin'],
+  양서: ['strategist','haste','intimidate','fire'],
+  윤상: ['guardian','physician','heal','calm'],
+  양건: ['aide','guardian','defend','heal'],
+  신비: ['medicine','insight','heal','sealStrategy'],
+  학소: ['prepare','fireproof','shieldWall','extinguish'],
+  왕쌍: ['pursuit','grit','convert','charge'],
+  사마부: ['medicine','insight','defend','heal'],
+  손례: ['guardian','insight','defend','intimidate'],
+  진랑: ['insight','trail','mountedShot','sealStrike'],
+  호준: ['calm','formationGuard','charge','defend'],
+  신평: ['order','rally','inspire','intimidate'],
+  허유: ['strategist','haste','rock','sealStrategy'],
+  한호: ['order','aide','calm','escort'],
+  장호: ['pursuit','haste','sealStrike','sweep'],
+  진태: ['clearMind','cooperate','defend','intimidate'],
+  악침: ['assault','calm','spearSlow','thrust'],
+  하후패: ['marksman','insight','mountedShot','cavalryRetreat'],
+}
 export function baseSkills(name: string) {
   const [traitId, artId] = fixed[name]
   return { traitId, artId, trait: subTraits[traitId], art: subArts[artId] }
@@ -512,18 +653,36 @@ export function baseSkills(name: string) {
 export function hasTrait(name: string, state: SevenState, id: string) {
   return state.loadout.traits.includes(id) || !!state.ranked && baseSkills(name).traitId === id
 }
-export function enemySlots(name: string, stage: number) {
-  const slots = emptySlots()
-  const base = baseSkills(name)
-  const choices = defaultSevenLoadout(name)
+export function assignedSkills(name: string): { traits: [string,string,string]; arts: [string,string,string] } {
+  const [trait, art] = fixed[name]
+  const [trait2, trait3, art2, art3] = assignedExtras[name]
+  return { traits: [trait, trait2, trait3], arts: [art, art2, art3] }
+}
+export function unlockedExtraSlots(stage: number) {
+  return stage >= 31 ? 2 : stage >= 11 ? 1 : 0
+}
+export function assignedSlots(name: string, stage: number): SevenLoadout {
+  const assigned = assignedSkills(name), count = unlockedExtraSlots(stage)
+  return {
+    traits: [count >= 1 ? assigned.traits[1] : null, count >= 2 ? assigned.traits[2] : null],
+    arts: [count >= 1 ? assigned.arts[1] : null, count >= 2 ? assigned.arts[2] : null],
+  }
+}
+export function resolveSevenSlots(name: string, stage: number, overrides?: SevenLoadout): SevenLoadout {
+  const slots = assignedSlots(name, stage), reserved = assignedSkills(name)
   for (const kind of ['traits','arts'] as const) {
-    const first = kind === 'traits' ? base.traitId : base.artId
-    const fallback = kind === 'traits' ? ['insight','grit'] : ['strike','defend']
-    const ids = [...new Set([...choices[kind], ...fallback])].filter(id => id !== first)
-    if (stage >= 11) slots[kind][0] = ids[0]
-    if (stage >= 31) slots[kind][1] = ids[1]
+    for (let slot = 0; slot < unlockedExtraSlots(stage); slot++) {
+      const id = overrides?.[kind]?.[slot]
+      if (!id || reserved[kind].includes(id) || slots[kind].includes(id)) continue
+      const candidate = emptySlots()
+      candidate[kind][slot] = id
+      if (validSevenLoadout(name, candidate)) slots[kind][slot] = id
+    }
   }
   return slots
+}
+export function enemySlots(name: string, stage: number): SevenLoadout {
+  return assignedSlots(name, stage)
 }
 export function defaultSevenLoadout(name: string): SevenLoadout {
   const troop = sevenOfficers[name].troop
