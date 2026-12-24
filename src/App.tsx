@@ -152,28 +152,30 @@ function TroopClassSelect({ id, state, dispatch, data }: ScreenProps & { id: str
 
 function TroopAssignment({ id, state, dispatch }: Pick<ScreenProps, 'state' | 'dispatch'> & { id: string }) {
   const current = assignedTroops(state, id)
-  const max = Math.max(0, Math.floor(assignmentLimit(state, id) / TROOP_STEP) * TROOP_STEP)
-  const min = max >= TROOP_STEP ? TROOP_STEP : 0
+  const capacity = Math.floor(troopCapacity(state) / TROOP_STEP) * TROOP_STEP
+  const availableMax = Math.max(0, Math.floor(assignmentLimit(state, id) / TROOP_STEP) * TROOP_STEP)
+  const min = TROOP_STEP
   const name = officerById[id].name
   const setCount = (count: number) => {
-    const next = Math.min(max, Math.max(min, count))
+    const next = Math.min(availableMax, Math.max(min, count))
     if (next > 0 && next !== current) dispatch({ type: 'assignTroops', id, count: next })
   }
   return <div className="troop-assignment">
     <div className="troop-assignment-summary">
       <label htmlFor={'troop-' + id}>배치 병력</label>
       <strong>{current.toLocaleString('ko-KR')}명</strong>
-      <small>최대 {max.toLocaleString('ko-KR')}명</small>
+      <small>배치 상한 {capacity.toLocaleString('ko-KR')}명</small>
     </div>
     <div className="troop-assignment-controls">
-      <button type="button" aria-label={name + ' 최소 병력 배치'} disabled={!max || current === min} onClick={() => setCount(min)}>MIN</button>
+      <button type="button" aria-label={name + ' 최소 병력 배치'} disabled={current <= min} onClick={() => setCount(min)}>MIN</button>
       <button type="button" aria-label={name + ' 병력 100명 감소'} disabled={current <= min} onClick={() => setCount(current - TROOP_STEP)}>◀</button>
-      <input id={'troop-' + id} type="range" min={current === 0 ? 0 : min} max={max} step={TROOP_STEP}
-        value={current} disabled={max <= (current === 0 ? 0 : min)}
+      <input id={'troop-' + id} type="range" min={current === 0 ? 0 : min} max={capacity} step={TROOP_STEP}
+        value={current} disabled={current <= min && availableMax <= current}
         aria-label={name + ' 배치 병력'} aria-valuetext={current.toLocaleString('ko-KR') + '명'}
         onChange={event => setCount(Number(event.target.value))} />
-      <button type="button" aria-label={name + ' 병력 100명 증가'} disabled={current >= max} onClick={() => setCount(current + TROOP_STEP)}>▶</button>
-      <button type="button" aria-label={name + ' 최대 병력 배치'} disabled={current >= max} onClick={() => setCount(max)}>MAX</button>
+      <button type="button" aria-label={name + ' 병력 100명 증가'} disabled={current >= availableMax} onClick={() => setCount(current + TROOP_STEP)}>▶</button>
+      <button type="button" aria-label={name + ' 최대 병력 배치'} title={`현재 배치 가능 ${availableMax.toLocaleString('ko-KR')}명`}
+        disabled={current >= availableMax} onClick={() => setCount(availableMax)}>MAX</button>
     </div>
   </div>
 }
@@ -672,8 +674,10 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
               <button disabled={!active || (!pendingMove && !targeting)} onClick={() => targeting ? cancel() : cancelMove()}>{targeting ? '명령 취소' : '이동 취소'}</button>
             </>}
           </div>
-          {artOverlay && <small className="field-menu-note">파란 테두리 사거리 · 주황 칸 선택 가능{artAim && ' · 금색 칸 효과 범위 · 밝은 칸 실제 대상'}</small>}
-          <div className="command-description">{commandFeedback || (artDescription ? sevenArtDescription(artDescription) : ' ')}</div>
+          <div className="command-description" tabIndex={artDescription ? 0 : undefined} aria-label="전법 설명">
+            {commandFeedback || (artDescription && sevenArtDescription(artDescription))}
+            {artOverlay && <small className="command-range-note">파란 테두리 사거리 · 주황 칸 선택 가능{artAim && ' · 금색 칸 효과 범위 · 밝은 칸 실제 대상'}</small>}
+          </div>
         </div>
       </section>
       <aside className="hud-forecast" aria-label="전투 예측">

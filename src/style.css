@@ -434,7 +434,8 @@ input { accent-color: #dcb071; }
 .command-label { display:block; font-size:.8rem; line-height:1.35; }
 .command-state { display:block; font-size:.72rem; color:#ead3a7; line-height:1.3; }
 .battle-hud .command-actions button:disabled .command-state { color:#b9bbbc; }
-.command-description { font-size:.78rem; line-height:1.4; color:#ddd3c1; min-height:1.15rem; overflow-wrap:anywhere; }
+.command-description { font-size:.78rem; line-height:1.4; color:#ddd3c1; block-size:2.2rem; overflow:auto; overflow-wrap:anywhere; overscroll-behavior:contain; scrollbar-gutter:stable; }
+.command-range-note { display:block; font-size:inherit; color:#d5ba8b; }
 .hud-forecast { display:grid; grid-template-rows:auto 1fr; gap:4px; align-content:start; }
 .hud-forecast > strong { color:var(--gold); font-size:.82rem; }
 .hud-prediction-list { min-height:2.1rem; max-height:4.8rem; overflow:auto; overscroll-behavior:contain; font-size:.78rem; line-height:1.5; font-variant-numeric:tabular-nums; color:#f2dfc0; }
@@ -463,7 +464,6 @@ input { accent-color: #dcb071; }
   .hud-status { grid-column:1/-1; }
   .battle-hud .command-actions button { flex:1 1 29%; }
   .battle-hud .command-actions { gap:4px; }
-  .battle-hud .command-description { min-height:0; }
   .battle-hud > .hud-forecast { grid-template-columns:minmax(0,1fr); gap:2px; }
   .battle-window .battle-tools { margin-left:0; }
   .battle-window .initiative-queue li button { min-height:40px; }
@@ -483,7 +483,7 @@ input { accent-color: #dcb071; }
 .battle-hud .command-actions button[aria-disabled=true]:focus-visible { border-color:var(--gold); }
 .battle-hud .command-actions .field-menu-note { grid-column:1/-1; }
 .hud-prediction-list > span { display:block; }
-.hud-prediction-list { max-height:5.9rem; }
+.hud-prediction-list { block-size:4.7rem; max-height:none; scrollbar-gutter:stable; }
 .hud-unit-details.battle-status { display:block; max-height:min(55dvh,440px); overflow:auto; background:#1c222a; border:1px solid var(--line); }
 .hud-unit-details.battle-status :is(small,.meter,.unit-stats,.ability-status) { color:#ddd3c1; }
 .hud-unit-details .hud-badge-legend { margin:5px 12px; font-size:.78rem; line-height:1.5; }
@@ -493,16 +493,14 @@ input { accent-color: #dcb071; }
   .battle-hud { min-height:146px; }
   .hud-status { min-height:40px; }
   .hud-unit { gap:3px; align-content:start; }
-  .battle-hud .command-description { max-height:2.8rem; min-height:1.2rem; overflow:auto; }
 }
 @media(max-width:900px) {
   .battle-hud .command-actions { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .battle-hud .command-actions button { padding:4px; }
   .battle-hud > * { padding:4px 7px; }
-  .battle-hud .command-description { max-height:1.9rem; overflow:auto; }
   .hud-forecast > strong { grid-column:auto; align-self:start; margin-right:5px; }
   .battle-hud > .hud-forecast { grid-template-columns:70px minmax(0,2fr) minmax(0,1fr); }
-  .hud-prediction-list { max-height:5.4rem; }
+  .hud-prediction-list { block-size:3.5rem; }
 }
 @media(max-width:600px) {
   .battle-hud .command-actions { grid-template-columns:repeat(3,minmax(0,1fr)); }

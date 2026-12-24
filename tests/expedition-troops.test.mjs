@@ -2,13 +2,24 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { campaignReducer, createCampaign, expeditionReward, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { battleAttributes } from '../src/combat.ts'
-import { assignedTroops, expeditionCampaign, troopBudget, troopCapacity } from '../src/expedition.ts'
+import { assignedTroops, assignmentLimit, expeditionCampaign, troopBudget, troopCapacity, TROOP_STEP } from '../src/expedition.ts'
 
 import { studies, tiers } from '../src/research.ts'
 
 const reduce = (state, action) => campaignReducer(state, action, expeditionCampaign)
 const assign = (state, id, count) => reduce(state, { type: 'assignTroops', id, count })
 const lobby = () => reduce(reduce(createCampaign(true), { type: 'recommended' }), { type: 'confirmDraft' })
+
+test('MIN and MAX assignments only change the specified officer against the shared reserve', () => {
+  const state = { ...lobby(), phase: 'camp', troopCapacityBase: 2000 }
+  const [first, second, ...others] = state.lineup
+  const reduced = assign(state, first, TROOP_STEP)
+  const increased = assign(reduced, second, assignmentLimit(reduced, second))
+  assert.equal(assignedTroops(increased, first), TROOP_STEP)
+  assert.equal(assignedTroops(increased, second), 1900)
+  for (const id of others) assert.equal(assignedTroops(increased, id), assignedTroops(state, id))
+  assert.deepEqual(troopBudget(increased), troopBudget(state))
+})
 
 test('new expeditions start at 1000 per initial officer with a fixed troop pool and 100-person steps', () => {
   const state = lobby()
