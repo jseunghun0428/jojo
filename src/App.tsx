@@ -236,7 +236,7 @@ function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch }: {
     <p className="unit-stats">이동 {movementLimit(unit)} · 사거리 {attackRangeLabel(unit, grid)}</p>
     {unit.seven && unit.seven.effects.length > 0 && <p className="unit-stats seven-effects">
       {unit.seven.effects.map((effect, index) => {
-        const label = ({ attack: effect.value < 0 ? '동요 (물리 공격)' : '공격', defense: effect.value < 0 ? '방어약화 (물리 방어)' : '방어', guard: '피해 감소', move: effect.value < 0 ? '둔화 (이동력)' : '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', confusion: '혼란 (행동·반격 불가, 방어력 -10%)', noCounter: '봉쇄 (반격 불가)', mark: '표식 (다른 아군의 피해)', link: '연결', protect: '호위', strategyDamage: '책략 피해', silence: '봉책 (책략 사용 불가)' }[effect.kind])
+        const label = ({ attack: effect.value < 0 ? '동요 (물리 공격)' : '공격', defense: effect.value < 0 ? '방어약화 (물리 방어)' : '방어', guard: '피해 감소', move: effect.value < 0 ? '둔화 (이동력)' : '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', confusion: '혼란 (행동·반격 불가, 방어력 -10%)', noCounter: '봉쇄 (반격 불가)', mark: '표식 (다른 아군의 피해)', link: '연결', protect: '호위', strategyDamage: '책략 피해', silence: '봉책 (책략 사용 불가)', burn: '화상 (차례 시작 시 병력 피해)' }[effect.kind])
         const amount = ['pin','immune','confusion','noCounter','silence'].includes(effect.kind) ? ''
           : ` ${effect.value > 0 ? '+' : ''}${effect.value}${effect.kind === 'move' ? '칸' : '%'}`
         return <span key={index}>{label}{amount} · {effect.until - unit.seven!.turn >= 2 ? '다음 2턴 동안' : effect.until > unit.seven!.turn ? '다음 행동까지' : '이번 행동까지'}</span>
@@ -628,7 +628,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
           {detailUnit.mp > 0 && <div className="hud-meter"><span>기력</span><meter min={0} max={detailUnit.mp} value={detailUnit.currentMP}/><b>{detailUnit.currentMP}/{detailUnit.mp}</b></div>}
           {detailUnit.morale !== undefined && <div className="hud-meter"><span>사기</span><meter min={0} max={100} value={detailUnit.morale}/><b>{detailUnit.morale}/100</b></div>}
           <div className="hud-status">{[...new Set(detailStatuses)].map(status => <span key={status}>{status}</span>)}{observing && <button className="classic-button" onClick={() => { inspect(null); if (actor) setCameraPoint({x: actor.x, y: actor.y}) }}>행동 장수 보기</button>}</div>
-          {detailsOpen && <div className="hud-unit-details battle-status"><UnitDetails battle={battle} enemyResearch={battle.enemyResearch} unit={detailUnit} map={battle.map} terrainNames={stage.jo?.terrainNames} grid={battle.grid} />{data.expedition && <details className="hud-badge-legend"><summary>전장 상태 기호</summary><p>장 총대장 · 혼 혼란 · 봉 봉책 · 저 저지 · 공↑ 공격 강화 · 방↑ 방어 강화 · 약 약화 · ✓ 행동 완료</p></details>}</div>}
+          {detailsOpen && <div className="hud-unit-details battle-status"><UnitDetails battle={battle} enemyResearch={battle.enemyResearch} unit={detailUnit} map={battle.map} terrainNames={stage.jo?.terrainNames} grid={battle.grid} />{data.expedition && <details className="hud-badge-legend"><summary>전장 상태 기호</summary><p>장 총대장 · 혼 혼란 · 봉 봉책 · 화 화상 · 저 저지 · 공↑ 공격 강화 · 방↑ 방어 강화 · 약 약화 · ✓ 행동 완료</p></details>}</div>}
         </> : <p>지도에서 장수를 선택하세요.</p>}
       </aside>
       <section className="hud-commands" aria-label="전투 명령">

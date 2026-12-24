@@ -74,7 +74,7 @@ export type Battle = {
   reinforcements?: Unit[]
   objectives?: string[]
   flooded?: (Point & { round: number })[]
-  burning?: (Point & { round: number; source?: string; artId?: string })[]
+  burning?: (Point & { round: number; source?: string })[]
   extinguishedTerrain?: string[]
   terrainNames?: string[]
   deployments?: boolean
@@ -1025,7 +1025,11 @@ function beginInitiativeTurn(battle: Battle) {
     }
     const unit = battle.units.find(({ id, currentHP }) => id === queue.order[queue.index] && currentHP > 0)
     if (unit?.seven) beginSevenTurn(battle, unit)
-    if (unit && (!queue.skipAlliedFire || unit.side === 'enemy') && battle.burning?.some((tile) => key(tile) === key(unit))) {
+    if (unit && unit.currentHP <= 0) {
+      updateResult(battle)
+      if (battle.result) return
+    }
+    if (unit && unit.currentHP > 0 && (!queue.skipAlliedFire || unit.side === 'enemy') && battle.burning?.some((tile) => key(tile) === key(unit))) {
       burnUnit(battle, unit)
       updateResult(battle)
     }

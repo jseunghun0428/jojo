@@ -18,7 +18,7 @@ const water = (battle: Battle, point: Point) => flooded(battle, point) || ['w', 
 const fortified = (battle: Battle, point: Point) => ['G', 'W', 'B'].includes(tile(battle,point))
 const burning = (battle: Battle, point: Point) => battle.burning?.some(p => p.x === point.x && p.y === point.y) ?? false
 const debuffed = (unit: Unit) => unit.seven?.effects.some(e => isHarmfulEffect(e.kind,e.value)) ?? false
-const isHarmfulEffect = (kind: SevenEffectKind, value: number) => value < 0 || ['pin','confusion','noCounter','mark','link','silence'].includes(kind)
+const isHarmfulEffect = (kind: SevenEffectKind, value: number) => value < 0 || ['pin','confusion','noCounter','mark','link','silence','burn'].includes(kind)
 const isControl = (kind: SevenEffectKind): kind is 'pin' | 'confusion' | 'silence' => ['pin','confusion','silence'].includes(kind)
 function controlBlocked(unit: Unit, kind: 'pin' | 'confusion' | 'silence') {
   const state=unit.seven
@@ -152,7 +152,7 @@ function outgoing(battle: Battle, source: Unit, target: Unit, context: DamageCon
     ['tactician',context.school==='strategy' && debuffed(target),15],
     ['chainStrategy',context.school==='strategy' && (context.targets ?? 1)>=2,10],
     ['fireMastery',context.school==='strategy' && context.artId==='fire',15],
-    ['fireFollowup',battle.burning?.some(tile=>tile.artId==='fire' && tile.x===target.x && tile.y===target.y) ?? false,15],
+    ['fireFollowup',sevenEffect(target,'burn')>0,15],
     ['waterMastery',context.school==='strategy' && context.artId==='water',15],
     ['rockMastery',context.school==='strategy' && context.artId==='rock',15],
     ['loneWolf',adjacent(battle,source).length===0,15],
@@ -291,8 +291,12 @@ export function addSevenEffect(battle: Battle, source: Unit, target: Unit, kind:
   if(actual>0 && ['guard','defense'].includes(kind) && art && art.target==='ally' && !art.radius && !art.shape && !art.selfEffects && has(source,'guardian')) {
     actual+=3; trigger(source,'guardian')
   }
-  const existing=target.seven.effects.find(e=>e.kind===kind && e.source===source.id && Math.sign(e.value)===Math.sign(actual))
-  if(existing) { existing.value=Math.abs(actual)>Math.abs(existing.value) ? actual : existing.value; existing.until=Math.max(existing.until,until) }
+  const existing=target.seven.effects.find(e=>e.kind===kind && (kind==='burn' || e.source===source.id) && Math.sign(e.value)===Math.sign(actual))
+  if(existing) {
+    existing.value=Math.abs(actual)>Math.abs(existing.value) ? actual : existing.value
+    existing.until=Math.max(existing.until,until)
+    if(kind==='burn') existing.source=source.id
+  }
   else target.seven.effects.push({kind,value:actual,until,source:source.id})
 }
 function cleanseSeven(target: Unit) {
@@ -439,6 +443,15 @@ export function beginSevenTurn(battle: Battle, unit: Unit) {
   const state=unit.seven
   if(!state || state.begunRound===battle.round) return
   state.begunRound=battle.round; state.turn++; state.moved=0
+  const burn=state.effects.find(effect=>effect.kind==='burn' && effect.until>=state.turn)
+  if(burn) {
+    const caster=battle.units.find(other=>other.id===burn.source)
+    const reduction=has(unit,'fireproof') ? .75 : 1
+    const damage=Math.max(1,Math.floor(unit.hp*burn.value*reduction/100))
+    const lost=sevenHit(battle,caster,unit,damage,true,'fire')
+    log(battle,`${unit.name} · 화상 피해 ${lost}`)
+    if(!unit.currentHP) return
+  }
   if (!state.ranked) for(const id of Object.keys(state.cooldowns)) state.cooldowns[id]=Math.max(0,state.cooldowns[id]-1)
   if(rule(unit)==='opening' && state.turn===1) { trigger(unit); for(const friend of adjacent(battle,unit)) addSevenEffect(battle,unit,friend,'defense',15) }
   const rear=adjacent(battle,unit).find(u=>rule(u)==='rear' && u.seven?.daily.rear!==battle.round)
@@ -744,7 +757,7 @@ function resolveSevenArt(battle: Battle, unit: Unit, id: string, aim: Point, rol
       }
     }
     if(!art.beforeDamage && statusSuccess) for(const [kind,value] of Object.entries(art.effects ?? {})) addSevenEffect(battle,unit,target,kind as SevenEffectKind,value!,id)
-    if(art.fire || (art.igniteChance && roll()<art.igniteChance)) battle.burning=[...(battle.burning ?? []).filter(p=>p.x!==target.x || p.y!==target.y),{x:target.x,y:target.y,round:battle.round,source:unit.id,artId:id}]
+    if((art.fire && !art.effects?.burn) || (art.igniteChance && roll()<art.igniteChance)) battle.burning=[...(battle.burning ?? []).filter(p=>p.x!==target.x || p.y!==target.y),{x:target.x,y:target.y,round:battle.round,source:unit.id}]
     if(art.push && target.currentHP>0 && unit.currentHP>0) {
       const direction=hexDirection(unit,target), point=direction>=0 ? hexStep(target,direction) : undefined
       if(point && safeCell(battle,target,point)) moveSeven(battle,target,[point])

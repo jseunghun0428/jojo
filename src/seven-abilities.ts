@@ -21,7 +21,7 @@ export const sevenClasses = {
 } as const
 export type SevenClass = keyof typeof sevenClasses
 export type SevenLoadout = { traits: [string | null, string | null]; arts: [string | null, string | null] }
-export type SevenEffectKind = 'attack' | 'defense' | 'guard' | 'move' | 'pin' | 'immune' | 'counter' | 'confusion' | 'noCounter' | 'mark' | 'link' | 'protect' | 'strategyDamage' | 'silence'
+export type SevenEffectKind = 'attack' | 'defense' | 'guard' | 'move' | 'pin' | 'immune' | 'counter' | 'confusion' | 'noCounter' | 'mark' | 'link' | 'protect' | 'strategyDamage' | 'silence' | 'burn'
 export const SEVEN_EFFECT_TURNS = 2
 export type SevenEffect = { kind: SevenEffectKind; value: number; until: number; source: string }
 export type SevenState = {
@@ -214,7 +214,7 @@ export const subTraits: Record<string, Passive & { name: string }> = {
   tactician: { name: '기략', description: '상태이상에 걸린 적에게 책략 피해 +15%.' },
   learnLightning: { name: '낙뢰 습득', description: '책략 메뉴에서 낙뢰를 사용할 수 있다. 시전 시 사기 25를 소모한다.' },
   fireMastery: { name: '화공', description: '열화의 직접 피해 +15%.' },
-  fireFollowup: { name: '화세', description: '열화로 불붙은 칸 위의 적에게 주는 직접 피해 +15%.' },
+  fireFollowup: { name: '화세', description: '화상 상태의 적에게 주는 직접 피해 +15%.' },
   waterMastery: { name: '수공', description: '격류의 직접 피해 +15%.' },
   rockMastery: { name: '낙암', description: '낙석의 직접 피해 +15%.' },
   chainStrategy: { name: '연환', description: '범위 책략으로 적 2부대 이상을 공격할 때 책략 피해 +10%.' },
@@ -233,7 +233,7 @@ export const subArts: Record<string, SevenArt> = {
   escort: { category: '전법', ...templates.protect, name: '호위', cooldown: 2, selfEffects: undefined },
   thrust: { category: '전법', ...templates.thrust, name: '연격', troopRange: true, cooldown: 2, power: 60, hits: 2 },
   lightning: { category: '책략', ...templates.strategy, name: '낙뢰', cooldown: 2, power: 60, radius: 1, extraHitChance: 60 },
-  fire: { category: '책략', ...templates.fire, name: '열화', power: 100, shape: 'aimLine', maxTargets: 3 },
+  fire: { category: '책략', ...templates.fire, name: '열화', power: 100, shape: 'aimLine', maxTargets: 3, effects: { burn: 5 } },
   rock: { category: '책략', ...templates.strategy, name: '낙석', power: 120, effects: { confusion: 1 } },
   water: { category: '책략', ...templates.strategy, name: '격류', power: 100, shape: 'aimFan', maxTargets: 3, flood: true },
   disrupt: { category: '책략', name: '교란', cooldown: 2, range: 2, target: 'enemy', effects: { confusion: 1 } },
@@ -764,9 +764,10 @@ export function sevenArtDescription(art: SevenArt) {
   if (art.maxTargets && art.maxTargets > 1) text.push(`최대 ${art.maxTargets}부대`)
   if (art.drain) text.push(`대상 실제 피해의 ${art.drain}% 병력 흡수 · 최초 출전 병력까지 회복`)
   if (art.heal) text.push(art.politicalHeal ? `출전 병력의 시전자 정치 × ${art.heal}% 회복 · 최초 출전 병력까지` : `출전 병력 ${art.heal}% 회복 · 누적 상한 20%`)
-  const labels: Record<SevenEffectKind, string> = { attack: '물리 공격력', defense: '물리 방어력', guard: '피해 감소', move: '이동력', pin: '저지', immune: '저지 면역', counter: '반격 피해', confusion: '혼란', noCounter: '봉쇄', mark: '표식', link: '연결 피해', protect: '피해 대신 부담', strategyDamage: '책략 피해', silence: '봉책' }
+  const labels: Record<SevenEffectKind, string> = { attack: '물리 공격력', defense: '물리 방어력', guard: '피해 감소', move: '이동력', pin: '저지', immune: '저지 면역', counter: '반격 피해', confusion: '혼란', noCounter: '봉쇄', mark: '표식', link: '연결 피해', protect: '피해 대신 부담', strategyDamage: '책략 피해', silence: '봉책', burn: '화상' }
   for (const [key, value] of Object.entries(art.effects ?? {})) {
-    if (key === 'confusion') text.push(art.power ? '[혼란] 30% + 지력 차이 × 0.5%p' : '[혼란] 지력 차에 따라 10~90% · 다음 행동 2회 불가 · 반격 불가 · 방어력 -10%')
+    if (key === 'burn') text.push(`[화상] 다음 2회 차례 시작 시 최대 병력의 ${value}% 피해`)
+    else if (key === 'confusion') text.push(art.power ? '[혼란] 30% + 지력 차이 × 0.5%p' : '[혼란] 지력 차에 따라 10~90% · 다음 행동 2회 불가 · 반격 불가 · 방어력 -10%')
     else if (key === 'pin') text.push('[저지] 이동 불가')
     else if (key === 'noCounter') text.push('[봉쇄] 반격 불가')
     else if (key === 'silence') text.push('[봉책] 책략 사용 불가')
@@ -785,7 +786,7 @@ export function sevenArtDescription(art: SevenArt) {
   if (art.beforeDamage) text.push('피해 전에 약화 적용')
   if (art.cleanse) text.push('약화·상태이상 해제')
   if (art.removeBuff) text.push('방어 강화 제거')
-  if (art.fire) text.push('발화')
+  if (art.fire && !art.effects?.burn) text.push('발화')
   if (art.push) text.push('1칸 밀치기')
   if (art.pierce) text.push(`방어 ${art.pierce}% 무시`)
   if (art.movement) text.push({ approach: '접근 공격', through: '직선 돌파', retreat: '공격 후 자동 이탈', rescue: '아군 곁으로 이동', displace: '아군을 안전한 인접 빈칸으로 이동', retreatSafe: '위협 밖의 빈칸으로 최대 2칸 이탈' }[art.movement])

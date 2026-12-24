@@ -853,6 +853,7 @@ export default function BattleMap(props: MapProps) {
                     unit.captain && '장',
                     (sevenEffect(unit, 'confusion') || unit.confusedUntil !== undefined) && '혼',
                     sevenEffect(unit, 'silence') && '봉',
+                    sevenEffect(unit, 'burn') && '화',
                     (sevenEffect(unit, 'pin') || unit.pinnedUntil !== undefined) && '저',
                     sevenEffect(unit, 'attack') > 0 && '공↑',
                     (sevenEffect(unit, 'defense') > 0 || sevenEffect(unit, 'guard') > 0) && '방↑',

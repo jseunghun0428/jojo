@@ -573,7 +573,9 @@ test('fire ticks credit the caster, extinguish removes tiles, blocked pushes inc
   const [caster,target]=burned.units
   assert.ok(caster.stats.fire>0 && caster.stats.strategy>0)
   assert.equal(caster.stats.dealt,target.stats.received)
-  fight.burning=burned.burning
+  assert.equal(burned.burning?.length ?? 0,0)
+  assert.equal(sevenEffect(target,'burn'),5)
+  fight.burning=[{x:b.x,y:b.y,round:fight.round}]
   assert.ok(useSevenArt(fight,a,'extinguish',b))
   assert.equal(fight.burning.length,0)
   const p=unit('마초','ally',2), t=unit('조조','enemy',3)
@@ -1071,22 +1073,29 @@ test('전법 24종과 책략 12종을 구별하고 봉책은 지원 책략도 �
   }
 })
 
-test('화세는 열화로 생긴 화재 칸 위의 적에게만 직접 피해를 높인다',()=>{
+test('열화는 2턴 화상을 부여하며 이동 후에도 피해와 화세 효과가 적용된다',()=>{
   const caster=unit('주유','ally',1), attacker=unit('육손','ally',2), target=unit('등무','enemy',3)
   caster.seven.loadout.arts=['fire',null]
   attacker.seven.loadout.traits=['fireFollowup',null]
   const battle=arena(caster,attacker,target)
   const damage=()=>sevenDamage(battle,attacker,target,{school:'physical',power:100})
   assert.ok(useSevenArt(battle,caster,'fire',target))
-  const flame=battle.burning.find(tile=>tile.x===target.x && tile.y===target.y)
-  assert.equal(flame.artId,'fire')
+  assert.equal(battle.burning?.length ?? 0,0)
+  assert.equal(sevenEffect(target,'burn'),5)
+  target.x+=1
   const empowered=damage()
-  flame.artId='fireArrow'
-  const ordinary=damage()
-  assert.ok(empowered>ordinary)
-  flame.artId='fire'
-  battle.burning=[]
-  assert.equal(damage(),ordinary)
+  const before=target.currentHP
+  beginSevenTurn(battle,target)
+  beginSevenTurn(battle,target)
+  assert.equal(target.currentHP,before-target.hp/20)
+  finishSevenTurn(battle,target)
+  battle.round++
+  beginSevenTurn(battle,target)
+  assert.equal(target.currentHP,before-target.hp/10)
+  finishSevenTurn(battle,target)
+  assert.equal(sevenEffect(target,'burn'),0)
+  battle.burning=[{x:target.x,y:target.y,round:battle.round}]
+  assert.ok(empowered>damage())
 })
 
 test('원소 책략 강화 특기는 해당 책략의 직접 피해에만 적용된다',()=>{
