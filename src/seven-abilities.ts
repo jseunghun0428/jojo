@@ -270,7 +270,7 @@ export type SevenOfficer = { troop: SevenClass; trait: { name: string; rule: str
 export const sevenOfficers: Record<string, SevenOfficer> = {}
 // Per-officer identity. Enemy attributes are provisional game-design values, not historical ratings.
 // name | class | exclusive trait | passive rule | exclusive art | base template | optional enemy stats (force,intelligence,leadership,politics)
-const roster = `조조|shield|난세의 간웅|leader|패자의 군령|buffArea
+const roster = `조조|cavalry|난세의 간웅|leader|패자의 군령|buffArea
 관우|spear|무성|mighty|청룡참|strike
 하후연|crossbow|신속궁기|movingShot|신속연사|double
 곽가|crossbow|귀모|cunning|십승십패|strategy

@@ -91,9 +91,12 @@ test('new battles remove old arts and energy, give enemies individual stats, and
   for(const u of state.battle.units) { assert.equal(u.mp,0); assert.deepEqual(warArtsFor(u),[]); assert.equal(sevenArts(u.name,u.seven).length,['제갈량','장각'].includes(u.name)?13:12) }
   const enemy=state.battle.units.find(u=>u.side==='enemy')
   assert.notDeepEqual(battleAttributes(enemy).slice(0,3),[75,70,75])
-  const shield=unit('조조','ally',1), spear=unit('관우','enemy',2)
+  const cao=state.battle.units.find(u=>u.name==='조조' && u.side==='ally')
+  assert.equal(cao.role,sevenClasses.cavalry.role)
+  assert.ok(sevenArts(cao.name,cao.seven).some(({id})=>id==='charge'))
+  const shield=unit('조인','ally',1), spear=unit('관우','enemy',2)
   // Same leadership and troops are achieved using a clone with another class identity.
-  const sameShield={...shield,name:'조조'},sameSpear={...shield,name:'관우'}
+  const sameShield={...shield,name:'조인'},sameSpear={...shield,name:'관우'}
   assert.ok(physicalStats(sameShield).defense>physicalStats(sameSpear).defense)
   for(const action of [{type:'fire',unit:shield.id,target:spear.id},{type:'warArt',unit:shield.id,target:spear.id,art:'blaze'},
     {type:'item',unit:shield.id,item:'salve'},{type:'extinguish',unit:shield.id,target:shield}]) {

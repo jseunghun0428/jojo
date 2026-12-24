@@ -11,7 +11,9 @@ const act = (s,a) => campaignReducer(s,a,expeditionCampaign)
 const start = act(createCampaign(true),{type:'recommended'})
 const camp = {...start,phase:'camp',gold:1000}
 test('grade pricing and opening candidates are expedition-only',()=>{
-  assert.equal(openingIds.length,12)
+  assert.deepEqual(openingIds,officers.map(({id})=>id))
+  assert.equal(sevenOfficers.조조.troop,'cavalry')
+  for(const id of openingIds) assert.deepEqual(act(createCampaign(true),{type:'draft',id}).roster,[id])
   assert.equal(draftCost(start.roster,true),10)
   assert.deepEqual(start.roster.map(id=>officerById[id].name),['조조','우금','하후연','이전'])
   assert.equal(act(start,{type:'draft',id:'ha'}),start)

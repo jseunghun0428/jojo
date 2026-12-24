@@ -1,3 +1,5 @@
+import { officers } from './data.ts'
+
 // Curated grades affect draft cost and recruitment price only. Fixed abilities live in seven-abilities.ts.
 export const grades = {
   S: { cost: 4, price: 500, names: '곽가 관우 동탁 마초 사마의 여포 원소 유비 육손 장각 장료 장비 제갈량 조운 조조 주유' },
@@ -10,5 +12,5 @@ const roster = new Map((Object.keys(grades) as Grade[]).flatMap(rank =>
   grades[rank].names.split(' ').map(name => [name, rank] as const)))
 export const gradeOf = (name: string): Grade => roster.get(name) ?? 'C'
 export const termsFor = (name: string) => grades[gradeOf(name)]
-export const openingIds = ['yeon','ha','seo','jin','dan','ryeo','baek','guard-3','guard-4','yul','li-dian','yue-jin']
+export const openingIds = officers.map(({ id }) => id)
 export const suggestedIds = ['yeon','yul','jin','li-dian']
