@@ -212,6 +212,11 @@ export const subTraits: Record<string, Passive & { name: string }> = {
   marksman: { name: '명사', description: '거리 2칸 이상인 적에게 물리 공격 피해 +15%.' },
   counterStrike: { name: '격반', description: '반격 피해 +20%.' },
   tactician: { name: '기략', description: '상태이상에 걸린 적에게 책략 피해 +15%.' },
+  learnLightning: { name: '낙뢰 습득', description: '책략 메뉴에서 낙뢰를 사용할 수 있다. 시전 시 사기 25를 소모한다.' },
+  fireMastery: { name: '화공', description: '열화의 직접 피해 +15%.' },
+  fireFollowup: { name: '화세', description: '열화로 불붙은 칸 위의 적에게 주는 직접 피해 +15%.' },
+  waterMastery: { name: '수공', description: '격류의 직접 피해 +15%.' },
+  rockMastery: { name: '낙암', description: '낙석의 직접 피해 +15%.' },
   chainStrategy: { name: '연환', description: '범위 책략으로 적 2부대 이상을 공격할 때 책략 피해 +10%.' },
   heartCapture: { name: '공심', description: '직접 물리 공격의 실피해 10%를 자신의 병력으로 회복. 한 행동당 출전 병력 3% 상한, 전투당 누적 회복 상한 20%. 흡격과 중복 시 더 큰 회복만 적용.' },
   formationGuard: { name: '결진', description: '방패병 또는 창병인 아군과 인접하면 받는 물리 피해 10% 감소.' },
@@ -543,10 +548,10 @@ const assignedExtras: Record<string, [string, string, string, string]> = {
   장임: ['armorPierce','formationGuard','piercingShot','sealStrike'],
   장익: ['order','cooperate','encourage','shieldRescue'],
   엄안: ['counterStrike','clearMind','shieldPin','strike'],
-  제갈량: ['strategist','clearMind','water','advise'],
+  제갈량: ['strategist','learnLightning','water','advise'],
   사마의: ['insight','strategist','sealStrategy','water'],
-  주유: ['strategist','fireproof','water','inspire'],
-  육손: ['calm','chainStrategy','intimidate','water'],
+  주유: ['strategist','fireMastery','water','inspire'],
+  육손: ['calm','fireFollowup','intimidate','water'],
   가후: ['vigilance','strategist','sealStrategy','intimidate'],
   방통: ['tactician','insight','water','sealStrategy'],
   노숙: ['rally','guardian','inspire','defend'],
@@ -560,10 +565,10 @@ const assignedExtras: Record<string, [string, string, string, string]> = {
   유엽: ['chainStrategy','prepare','piercingShot','extinguish'],
   유비: ['rally','aide','inspire','escort'],
   위연: ['trail','heartCapture','spearBreak','strike'],
-  법정: ['tactician','haste','rock','intimidate'],
+  법정: ['tactician','rockMastery','rock','intimidate'],
   초선: ['rally','clearMind','intimidate','calm'],
   강유: ['strategist','tactician','disrupt','rock'],
-  장각: ['rally','chainStrategy','inspire','lightning'],
+  장각: ['rally','learnLightning','inspire','lightning'],
   정원지: ['vigilance','advance','spearSlow','encourage'],
   등무: ['vigilance','formationGuard','sealStrike','shieldPin'],
   고승: ['aide','order','longShot','calm'],
@@ -619,7 +624,7 @@ const assignedExtras: Record<string, [string, string, string, string]> = {
   여상: ['cooperate','vigilance','sweep','spearWall'],
   채모: ['strategist','formationGuard','water','defend'],
   유종: ['order','medicine','heal','calm'],
-  괴월: ['medicine','strategist','heal','sealStrategy'],
+  괴월: ['medicine','waterMastery','heal','sealStrategy'],
   장윤: ['cooperate','prepare','fireArrow','markShot'],
   부손: ['insight','strategist','lightning','calm'],
   조순: ['cooperate','haste','breakthrough','inspire'],
@@ -722,12 +727,14 @@ const fixedArtsByTroop = Object.fromEntries(Object.entries(fixedTroopArts).map((
   })),
 ])) as Record<SevenClass, { id: string; art: SevenArt }[]>
 
-export function sevenFixedArts(name: string) {
-  return fixedArtsByTroop[sevenOfficers[name].troop]
+export function sevenFixedArts(name: string, state?: SevenState) {
+  const arts = fixedArtsByTroop[sevenOfficers[name].troop]
+  const knowsLightning = state ? hasTrait(name, state, 'learnLightning') : assignedSkills(name).traits.includes('learnLightning')
+  return knowsLightning ? arts : arts.filter(({ id }) => id !== 'lightning')
 }
 
 export function sevenArts(name: string, state: SevenState): { id: string; art: SevenArt }[] {
-  if (state.ranked) return sevenFixedArts(name)
+  if (state.ranked) return sevenFixedArts(name, state)
   return [{ id: signatureId(name), art: sevenOfficers[name].art }, ...state.loadout.arts.flatMap(id => id ? [{ id, art: subArts[id] }] : [])]
 }
 export const sevenArtKinds = ['공격', '방어', '책략', '보조'] as const

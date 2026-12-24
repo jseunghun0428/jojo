@@ -74,7 +74,7 @@ export type Battle = {
   reinforcements?: Unit[]
   objectives?: string[]
   flooded?: (Point & { round: number })[]
-  burning?: (Point & { round: number; source?: string })[]
+  burning?: (Point & { round: number; source?: string; artId?: string })[]
   extinguishedTerrain?: string[]
   terrainNames?: string[]
   deployments?: boolean

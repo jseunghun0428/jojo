@@ -151,6 +151,10 @@ function outgoing(battle: Battle, source: Unit, target: Unit, context: DamageCon
     ['counterStrike',!!context.counter,20],
     ['tactician',context.school==='strategy' && debuffed(target),15],
     ['chainStrategy',context.school==='strategy' && (context.targets ?? 1)>=2,10],
+    ['fireMastery',context.school==='strategy' && context.artId==='fire',15],
+    ['fireFollowup',battle.burning?.some(tile=>tile.artId==='fire' && tile.x===target.x && tile.y===target.y) ?? false,15],
+    ['waterMastery',context.school==='strategy' && context.artId==='water',15],
+    ['rockMastery',context.school==='strategy' && context.artId==='rock',15],
     ['loneWolf',adjacent(battle,source).length===0,15],
   ]
   for(const [id,applies,value] of bonuses) if(applies && has(source,id)) {
@@ -740,7 +744,7 @@ function resolveSevenArt(battle: Battle, unit: Unit, id: string, aim: Point, rol
       }
     }
     if(!art.beforeDamage && statusSuccess) for(const [kind,value] of Object.entries(art.effects ?? {})) addSevenEffect(battle,unit,target,kind as SevenEffectKind,value!,id)
-    if(art.fire || (art.igniteChance && roll()<art.igniteChance)) battle.burning=[...(battle.burning ?? []).filter(p=>p.x!==target.x || p.y!==target.y),{x:target.x,y:target.y,round:battle.round,source:unit.id}]
+    if(art.fire || (art.igniteChance && roll()<art.igniteChance)) battle.burning=[...(battle.burning ?? []).filter(p=>p.x!==target.x || p.y!==target.y),{x:target.x,y:target.y,round:battle.round,source:unit.id,artId:id}]
     if(art.push && target.currentHP>0 && unit.currentHP>0) {
       const direction=hexDirection(unit,target), point=direction>=0 ? hexStep(target,direction) : undefined
       if(point && safeCell(battle,target,point)) moveSeven(battle,target,[point])

@@ -43,19 +43,20 @@ const tactics={
   cavalry:['돌격','돌파','가사','쇄도','이탈'],
   crossbow:['원사','화시','난사','관사','표사']
 }
-const strategies=['낙뢰','열화','낙석','격류','교란','봉책','보급','진정']
+const strategies=['열화','낙석','격류','교란','봉책','보급','진정']
 function assertFixedArts(unit) {
   const list=sevenArts(unit.name,unit.seven)
-  assert.equal(new Set(list.map(a=>a.id)).size,13,unit.name)
-  for(const [category,expected] of [['전법',tactics[sevenOfficers[unit.name].troop]],['책략',strategies]]) {
+  const expectedStrategies=['제갈량','장각'].includes(unit.name)?[...strategies,'낙뢰']:strategies
+  assert.equal(new Set(list.map(a=>a.id)).size,5+expectedStrategies.length,unit.name)
+  for(const [category,expected] of [['전법',tactics[sevenOfficers[unit.name].troop]],['책략',expectedStrategies]]) {
     const actual=list.filter(({art})=>sevenArtCategory(art)===category).map(({art})=>art.name)
     assert.deepEqual(actual.sort(),[...expected].sort(),unit.name)
   }
 }
 
-test('양 진영은 첫 전장부터 기존 특기 3종과 병종 전법 5개·공통 책략 8개를 사용한다',()=>{
+test('양 진영은 첫 전장부터 특기 3종과 병종 전법 5개·공통 책략 7개 및 특기로 습득하는 낙뢰를 사용한다',()=>{
   for(const name of Object.keys(sevenOfficers)) {
-    assertFixedArts({name,seven:{ranked:true,loadout:emptySlots()}})
+    assertFixedArts({name,seven:{ranked:true,loadout:assignedSlots(name,1)}})
     const ids=assignedSkills(name).traits
     assert.equal(new Set(ids).size,3,name)
     assert.equal(ids[0],baseSkills(name).traitId,name)

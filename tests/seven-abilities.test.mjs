@@ -88,7 +88,7 @@ test('every playable officer and all enemy candidates have four-class abilities 
 
 test('new battles remove old arts and energy, give enemies individual stats, and separate shield defense',()=>{
   const state=reduce(lobby(),{type:'deploy'})
-  for(const u of state.battle.units) { assert.equal(u.mp,0); assert.deepEqual(warArtsFor(u),[]); assert.equal(sevenArts(u.name,u.seven).length,13) }
+  for(const u of state.battle.units) { assert.equal(u.mp,0); assert.deepEqual(warArtsFor(u),[]); assert.equal(sevenArts(u.name,u.seven).length,['제갈량','장각'].includes(u.name)?13:12) }
   const enemy=state.battle.units.find(u=>u.side==='enemy')
   assert.notDeepEqual(battleAttributes(enemy).slice(0,3),[75,70,75])
   const shield=unit('조조','ally',1), spear=unit('관우','enemy',2)
@@ -441,7 +441,7 @@ test('고유 특기 제거 후 개전·피격 효과와 부손의 약화 보너�
 })
 
 test('all catalog entries resolve, every art casts and agrees with preview',()=>{
-  assert.deepEqual([sevenOfficers,subTraits,subArts].map(x=>Object.keys(x).length),[137,30,36])
+  assert.deepEqual([sevenOfficers,subTraits,subArts].map(x=>Object.keys(x).length),[137,35,36])
   for(const trait of Object.values(subTraits)) assert.ok(trait.description)
   const rows=Object.entries(sevenOfficers).map(([name,o])=>[name,signatureId(name),o.art])
   for(const [id,art] of Object.entries(subArts))
@@ -532,7 +532,7 @@ test('catalogs agree with registered names, passive text, cooldown and range',()
   for(const t of Object.values(subTraits)) assert.ok(traits.includes(t.name+' | '+t.description),t.name)
   const entries=new Map()
   for(const name of Object.keys(sevenOfficers)) {
-    for(const {id,art} of sevenArts(name,{ranked:true,loadout:empty()})) entries.set(id,art)
+    for(const {id,art} of sevenArts(name,{ranked:true,loadout:assignedSlots(name,1)})) entries.set(id,art)
   }
   assert.equal(entries.size,28)
   for(const art of entries.values()) {
@@ -1068,6 +1068,39 @@ test('전법 24종과 책략 12종을 구별하고 봉책은 지원 책략도 �
   }
 })
 
+test('화세는 열화로 생긴 화재 칸 위의 적에게만 직접 피해를 높인다',()=>{
+  const caster=unit('주유','ally',1), attacker=unit('육손','ally',2), target=unit('등무','enemy',3)
+  caster.seven.loadout.arts=['fire',null]
+  attacker.seven.loadout.traits=['fireFollowup',null]
+  const battle=arena(caster,attacker,target)
+  const damage=()=>sevenDamage(battle,attacker,target,{school:'physical',power:100})
+  assert.ok(useSevenArt(battle,caster,'fire',target))
+  const flame=battle.burning.find(tile=>tile.x===target.x && tile.y===target.y)
+  assert.equal(flame.artId,'fire')
+  const empowered=damage()
+  flame.artId='fireArrow'
+  const ordinary=damage()
+  assert.ok(empowered>ordinary)
+  flame.artId='fire'
+  battle.burning=[]
+  assert.equal(damage(),ordinary)
+})
+
+test('원소 책략 강화 특기는 해당 책략의 직접 피해에만 적용된다',()=>{
+  const source=unit('주유','ally',2), target=unit('등무','enemy',3)
+  const battle=arena(source,target)
+  const ids=['fire','water','rock','fireArrow']
+  const damage=id=>sevenDamage(battle,source,target,{school:'strategy',power:70,artId:id})
+  const baseline=ids.map(damage)
+  for(const [index,trait] of ['fireMastery','waterMastery','rockMastery'].entries()){
+    source.seven.loadout.traits=[trait,null]
+    for(const [artIndex,id] of ids.entries()){
+      if(artIndex===index) assert.ok(damage(id)>baseline[artIndex],id)
+      else assert.equal(damage(id),baseline[artIndex],id)
+    }
+  }
+})
+
 test('조언은 받는 피해나 물리 피해가 아니라 아군 책략 피해를 15% 강화한다',()=>{
   const a=unit('곽가','ally',2), b=unit('유비','ally',3), c=unit('등무','enemy',4)
   const fight=arena(a,b,c)
@@ -1233,6 +1266,7 @@ test('새 사기 수치는 피해와 피격·대기에 영향을 주지 않는�
 test('광역 책략 격파 보상은 한 행동당 한 번이며 고양으로 5를 추가 회복한다',()=>{
   for(const elated of [false,true]){
     const a=rankedUnit('조인','ally',1,50)
+    a.seven.loadout.traits[1]='learnLightning'
     const b=rankedUnit('등무','enemy',3,30), c=rankedUnit('정원지','enemy',4,35)
     const friend=rankedUnit('관우','ally',0,40), survivor=rankedUnit('조운','enemy',9,60)
     const fight=arena(a,b,c,friend,survivor)

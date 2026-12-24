@@ -88,7 +88,7 @@ function Draft({ state, dispatch, data }: ScreenProps) {
             <button className="officer-select" aria-pressed={active} disabled={!active && cost + points > DRAFT_LIMIT}
               onClick={() => dispatch({ type: 'draft', id })}>
               <RoleIcon role={officer.role} name={officer.name} />
-              <span><strong>{data.expedition && <Rank name={officer.name} />}{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} />{data.expedition && <small>{baseSkills(officer.name).trait.name} · 전법 5개 · 책략 8개</small>}</span>
+              <span><strong>{data.expedition && <Rank name={officer.name} />}{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} />{data.expedition && <small>{baseSkills(officer.name).trait.name} · 전법 5개 · 책략 {sevenFixedArts(officer.name).filter(({ art }) => sevenArtCategory(art) === '책략').length}개</small>}</span>
               <span className="officer-cost" aria-label={`코스트 ${points}`}>{points}</span>
             </button>
             {active && <button className="captain-choice" disabled={captain} onClick={() => dispatch({ type: 'captain', id })}>
@@ -813,7 +813,7 @@ function Camp({ state, dispatch, data }: ScreenProps) {
           const officer = officerById[id]
           const price = data.expedition ? termsFor(officer.name).price : officer.price
           return <div className="shop-row" key={id}><RoleIcon role={officer.role} name={officer.name} />
-            <div><strong>{data.expedition && <Rank name={officer.name} />}{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} />{data.expedition && <small>{baseSkills(officer.name).trait.name} · 전법 5개 · 책략 8개</small>}</div>
+            <div><strong>{data.expedition && <Rank name={officer.name} />}{officer.name}</strong><small><ClassLabel role={officer.role} name={officer.name} jo={data.officers[id]} /></small><OfficerAttributes attributes={attributesOf({ name: officer.name, player: true })} />{data.expedition && <small>{baseSkills(officer.name).trait.name} · 전법 5개 · 책략 {sevenFixedArts(officer.name).filter(({ art }) => sevenArtCategory(art) === '책략').length}개</small>}</div>
             <button className="secondary" aria-label={`${officer.name} 영입 ${price} G`} disabled={state.gold < price} onClick={() => dispatch({ type: 'buy', kind: 'officers', id })}>{price} G</button>
           </div>
         })}
