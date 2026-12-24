@@ -7,7 +7,7 @@ import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../
 import { expeditionCampaign } from '../src/expedition.ts'
 import { battleAttributes, canCounter, forecastAttack, forecastExchange, initiativeQueue, movementLimit, reachable, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
 import { assignedSlots, baseSkills, defaultSevenLoadout, sevenArtCategory, sevenArtDescription, sevenArtKind, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
-import { disruptionChance, addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, hasTroopAdvantage, lateBattleMultiplier, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
+import { disruptionChance, addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, hasTroopAdvantage, lateBattleMultiplier, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtOverlay, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
 
 const empty = () => ({ traits: [null,null], arts: [null,null] })
 function unit(name, side, x, y=3, hp=4000) {
@@ -88,7 +88,7 @@ test('every playable officer and all enemy candidates have four-class abilities 
 
 test('new battles remove old arts and energy, give enemies individual stats, and separate shield defense',()=>{
   const state=reduce(lobby(),{type:'deploy'})
-  for(const u of state.battle.units) { assert.equal(u.mp,0); assert.deepEqual(warArtsFor(u),[]); assert.equal(sevenArts(u.name,u.seven).length,3) }
+  for(const u of state.battle.units) { assert.equal(u.mp,0); assert.deepEqual(warArtsFor(u),[]); assert.equal(sevenArts(u.name,u.seven).length,13) }
   const enemy=state.battle.units.find(u=>u.side==='enemy')
   assert.notDeepEqual(battleAttributes(enemy).slice(0,3),[75,70,75])
   const shield=unit('조조','ally',1), spear=unit('관우','enemy',2)
@@ -279,16 +279,18 @@ test('a lethal movement trap advances initiative and old saves recover without s
   }
 })
 
-test('saves preserve cooldowns, effects, healing budget and slots; legacy battles migrate in place',t=>{
+test('saves preserve morale, effects, healing budget and traits; legacy battles migrate in place',t=>{
   const storage=new Map(), previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
   t.after(()=>{if(previous) Object.defineProperty(globalThis,'localStorage',previous); else delete globalThis.localStorage})
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}})
   const state=reduce(lobby(),{type:'deploy'}),active=initiativeQueue(state.battle)[0]
-  active.seven.cooldowns[signatureId(active.name)]=2; active.seven.healed=123
+  active.morale=45; active.seven.healed=123
   addSevenEffect(state.battle,active,active,'guard',15)
   const expected=structuredClone(active.seven)
   saveCampaign(state,'expedition')
-  assert.deepEqual(loadCampaign('expedition').battle.units.find(u=>u.id===active.id).seven,expected)
+  const restored=loadCampaign('expedition').battle.units.find(u=>u.id===active.id)
+  assert.deepEqual(restored.seven,expected)
+  assert.equal(restored.morale,45)
   for(const u of state.battle.units) delete u.seven
   const hp=state.battle.units.map(u=>u.currentHP), positions=state.battle.units.map(u=>[u.x,u.y])
   saveCampaign(state,'expedition')
@@ -525,15 +527,21 @@ test('catalogs agree with registered names, passive text, cooldown and range',()
   for(const name of Object.keys(sevenOfficers)){
     const o=baseSkills(name)
     assert.ok(traits.includes([name,o.traitId?'공용':'미배정',o.trait.name].join(' | ')),name)
-    assert.ok(arts.includes([name,sevenArtKind(o.art),o.art.name].join(' | ')),name)
     if(!o.traitId) assert.equal(o.trait.name,'없음',name)
   }
   for(const t of Object.values(subTraits)) assert.ok(traits.includes(t.name+' | '+t.description),t.name)
-  for(const a of Object.values(subArts)) {
-    const row=[sevenArtKind(a),a.name,(a.cooldown-1)+'턴',a.troopRange?'병종 사거리':a.range+'hex'].join(' | ')
-    const isStrategy=sevenArtCategory(a)==='책략'
-    assert.ok((isStrategy?strategies:arts).includes(row),a.name)
-    assert.ok(!(isStrategy?arts:strategies).includes(row),a.name)
+  const entries=new Map()
+  for(const name of Object.keys(sevenOfficers)) {
+    for(const {id,art} of sevenArts(name,{ranked:true,loadout:empty()})) entries.set(id,art)
+  }
+  assert.equal(entries.size,28)
+  for(const art of entries.values()) {
+    const isStrategy=sevenArtCategory(art)==='책략'
+    const fields=(isStrategy?strategies:arts).split(/\r?\n/).map(line=>line.split('|').map(x=>x.trim()))
+    const row=fields.find(cells=>cells.includes(art.name))
+    assert.ok(row,art.name)
+    assert.ok(row.includes(String(art.moraleCost)) || row.includes(art.moraleCost+'점'),art.name+' morale cost')
+    assert.ok(row.includes(art.troopRange?'병종 사거리':art.range+'hex'),art.name+' range')
   }
 })
 
@@ -638,7 +646,7 @@ test('강격과 연격은 단일 대상, 난사는 중심과 인접 여섯 칸�
     assert.ok(sevenArtDescription(art).includes(art.troopRange ? "병종 사거리" : `사거리 ${art.range}hex`))
     if(id==='volley') assert.match(sevenArtDescription(art),/범위 2hex/)
     else assert.doesNotMatch(sevenArtDescription(art),/범위 [01]hex/)
-    const a=unit(id==='volley'?'황충':id==='strike'?'악진':'손책','ally',id==='volley'?2:3)
+    const a=unit(id==='volley'?'황충':id==='strike'?'조인':'손책','ally',id==='volley'?2:3)
     const b=unit('조조','enemy',4)
     a.seven.ranked=true
     const ring=['유비','관우','장비','조운','곽가','장료'].map((n,i)=>{
@@ -728,7 +736,8 @@ test('교란의 지력 차 보정, 상하한, 미리보기와 실제 판정 경�
       const sim=structuredClone(fight), [a,b]=sim.units
       assert.ok(useSevenArt(sim,a,'disrupt',b,()=>success?chance-.01:chance))
       assert.equal(!!sevenEffect(b,'confusion'),success)
-      assert.equal(a.seven.cooldowns.disrupt,2)
+      assert.equal(a.seven.cooldowns.disrupt,undefined)
+      assert.equal(a.morale,30)
       assert.equal(a.done,true)
       assert.ok(sim.log.some(line=>line.includes(success?'혼란 성공':'혼란 실패')))
     }
@@ -814,10 +823,11 @@ test('가사는 2hex 적 하나만 현재 위치에서 공격하고 3hex에는 �
   assert.equal(useSevenArt(fight,a,'mountedShot',c),false)
   const preview=sevenArtPreview(fight,a,'mountedShot',b)
   assert.equal(preview.length,1)
-  assert.equal(preview[0].damage,sevenDamage(fight,a,b,{school:'physical',power:90,artId:'mountedShot'}))
+  assert.ok(preview[0].damage>0)
   assert.ok(useSevenArt(fight,a,'mountedShot',b))
   assert.equal(b.hp-b.currentHP,preview[0].damage)
-  assert.deepEqual([a.x,a.y,c.currentHP,a.seven.cooldowns.mountedShot],[1,3,c.hp,2])
+  assert.deepEqual([a.x,a.y,c.currentHP,a.morale,a.seven.cooldowns.mountedShot],[1,3,c.hp,35,undefined])
+  assert.ok(a.stats.strategy>0,'가사의 혼합 책략 피해를 기록한다')
 })
 
 test('돌격과 돌파는 인접한 적만 조준하고 돌파는 대상 뒤 빈칸으로 이동한다',()=>{
@@ -904,7 +914,7 @@ test('낙뢰는 사거리 밖의 인접 적까지 같은 횟수로 타격한다'
   }
 })
 
-test('낙석은 혼란 성공과 관계없이 범위 전체에 피해를 준다',()=>{
+test('낙석은 단일 대상에게 책략 120% 피해와 혼란 판정을 적용한다',()=>{
   const caster=unit('제갈량','ally',1), center=unit('조조','enemy',3)
   caster.seven.loadout.arts[0]='rock'
   const ring=['유비','관우','장비','조운','곽가','장료'].map((name,i)=>{
@@ -913,28 +923,44 @@ test('낙석은 혼란 성공과 관계없이 범위 전체에 피해를 준다'
   })
   const fight=arena(caster,center,...ring)
   const preview=sevenArtPreview(fight,caster,'rock',center)
-  assert.equal(preview.length,7)
+  assert.equal(preview.length,1)
+  assert.equal(preview[0].damage,sevenDamage(fight,caster,center,{power:120,school:'strategy',artId:'rock'}))
   for(const {target,chance} of preview) {
     assert.equal(chance,30+(battleAttributes(caster)[1]-battleAttributes(target)[1])*0.5)
   }
   let rolls=0
   assert.ok(useSevenArt(fight,caster,'rock',center,()=>rolls++===0?0:99))
-  assert.equal(rolls,7)
+  assert.equal(rolls,1)
   assert.ok(sevenEffect(center,'confusion'))
-  assert.ok(ring.every(t=>t.currentHP<t.hp && !sevenEffect(t,'confusion')))
+  assert.ok(ring.every(t=>t.currentHP===t.hp && !sevenEffect(t,'confusion')))
 })
 
-test('격류는 평지에서도 일곱 칸을 수상으로 만들고 이탈하면 공격력이 복구된다',()=>{
+test('격류는 평지에서도 부채꼴 세 칸을 수상으로 만들고 이탈하면 공격력이 복구된다',()=>{
   const caster=unit('곽가','ally',2), target=unit('조조','enemy',3)
   caster.seven.loadout.arts[0]='water'
   const fight=arena(caster,target)
   const attack=physicalStats(caster,fight).attack
   assert.ok(useSevenArt(fight,caster,'water',target))
   assert.equal(target.x,3)
-  assert.equal(fight.flooded.length,7)
+  assert.equal(fight.flooded.length,3)
+  assert.deepEqual(fight.flooded.map(({x,y})=>({x,y})),sevenArtOverlay(fight,caster,'water',target).area)
+  caster.x=target.x; caster.y=target.y
   assert.equal(physicalStats(caster,fight).attack,Math.floor(attack*0.85))
-  caster.x=1
+  caster.x=1; caster.y=3
   assert.equal(physicalStats(caster,fight).attack,attack)
+})
+
+test('열화의 미리보기와 피해는 조준점부터 직선 세 칸에 일치한다',()=>{
+  const caster=unit('곽가','ally',1), center=unit('조조','enemy',3)
+  const second=unit('유비','enemy',4), third=unit('관우','enemy',5)
+  const offLine=unit('장비','enemy',4,4)
+  caster.seven.loadout.arts[0]='fire'
+  const fight=arena(caster,center,second,third,offLine)
+  assert.deepEqual(sevenArtOverlay(fight,caster,'fire',center).area,[3,4,5].map(x=>({x,y:3})))
+  assert.deepEqual(sevenArtPreview(fight,caster,'fire',center).map(row=>row.target),[center,second,third])
+  assert.ok(useSevenArt(fight,caster,'fire',center))
+  assert.ok([center,second,third].every(u=>u.currentHP<u.hp))
+  assert.equal(offLine.currentHP,offLine.hp)
 })
 
 test('화시는 물리와 책략 피해를 모두 기록하고 40% 미만에서 발화한다',()=>{
@@ -1155,4 +1181,109 @@ test('추가 공격 특기는 이동·거리·반격·약화·복수 대상 조�
   const boosted=sevenDamage(fight,a,b,{school:'strategy'})
   a.seven.loadout.traits=[null,null]
   assert.equal(sevenDamage(fight,a,b,{school:'strategy'}),boosted)
+})
+
+
+function rankedUnit(name, side, x, morale=100) {
+  const u=unit(name,side,x)
+  u.seven.ranked=true
+  u.morale=morale
+  return u
+}
+
+test('사기가 부족하면 시전할 수 없고, 충분하면 같은 전법을 다음 차례에 다시 쓸 수 있다',()=>{
+  const a=rankedUnit('조인','ally',1,30), b=rankedUnit('등무','enemy',2)
+  const fight=arena(a,b), target={x:b.x,y:b.y}
+  const before=structuredClone(fight)
+  assert.equal(useSevenArt(fight,a,'strike',{x:9,y:3}),false)
+  assert.deepEqual(fight,before)
+  for(const expected of [15,0]){
+    beginSevenTurn(fight,a)
+    const snapshot=structuredClone(fight)
+    assert.ok(sevenArtPreview(fight,a,'strike',target).length)
+    assert.deepEqual(fight,snapshot)
+    assert.ok(useSevenArt(fight,a,'strike',target))
+    assert.equal(a.morale,expected)
+    assert.equal(a.seven.cooldowns.strike,undefined)
+    finishSevenTurn(fight,a)
+    fight.round++
+    a.done=false
+    beginSevenTurn(fight,a)
+  }
+  assert.deepEqual(sevenArtTargets(fight,a,'strike'),[])
+  assert.equal(useSevenArt(fight,a,'strike',target),false)
+})
+
+test('새 사기 수치는 피해와 피격·대기에 영향을 주지 않는다',()=>{
+  const a=rankedUnit('조인','ally',1), b=rankedUnit('등무','enemy',2)
+  const fight=arena(a,b)
+  for(const school of ['physical','strategy']){
+    a.morale=100; b.morale=0
+    const initial=sevenDamage(fight,a,b,{school})
+    a.morale=0; b.morale=100
+    assert.equal(sevenDamage(fight,a,b,{school}),initial)
+  }
+  a.morale=30; b.morale=45
+  beginSevenTurn(fight,a)
+  sevenHit(fight,b,a,3000)
+  finishSevenTurn(fight,a,true)
+  assert.deepEqual([a.morale,b.morale],[30,45])
+})
+
+test('광역 책략 격파 보상은 한 행동당 한 번이며 고양으로 5를 추가 회복한다',()=>{
+  for(const elated of [false,true]){
+    const a=rankedUnit('조인','ally',1,50)
+    const b=rankedUnit('등무','enemy',3,30), c=rankedUnit('정원지','enemy',4,35)
+    const friend=rankedUnit('관우','ally',0,40), survivor=rankedUnit('조운','enemy',9,60)
+    const fight=arena(a,b,c,friend,survivor)
+    b.currentHP=c.currentHP=1
+    a.currentHP=3000
+    if(elated) a.seven.loadout.traits[0]='elated'
+    assert.ok(useSevenArt(fight,a,'lightning',b,()=>99))
+    assert.deepEqual([b.currentHP,c.currentHP],[0,0])
+    assert.equal(a.morale,50-25+(elated?10:5))
+    assert.deepEqual([friend.morale,survivor.morale],[40,60])
+    assert.ok(!elated || a.currentHP>3000,'고양 병력 회복은 유지된다')
+  }
+})
+
+test('기술 비용을 먼저 지불하고 사기 100 한도 내에서 일반 공격과 반격의 격파 보상을 받는다',()=>{
+  const a=rankedUnit('조인','ally',1,99), b=rankedUnit('등무','enemy',2,40)
+  b.currentHP=1
+  const victory=step(arena(a,b),{type:'attack',unit:a.id,target:b.id})
+  assert.equal(victory.units[0].morale,100)
+  assert.equal(victory.units[1].morale,40)
+  const c=rankedUnit('조인','ally',1,40), d=rankedUnit('등무','enemy',2,50)
+  c.currentHP=1
+  const counter=step(arena(c,d),{type:'attack',unit:c.id,target:d.id})
+  assert.equal(counter.units[0].currentHP,0)
+  assert.deepEqual(counter.units.map(u=>u.morale),[40,55])
+})
+
+test('쇄진과 견제는 지력 차이로 상태 효과를 판정하고 실패해도 피해와 비용은 적용한다',()=>{
+  for(const [name,id,kind,base] of [['조인','shieldPin','pin',70],['관우','spearSlow','move',80]]){
+    const a=rankedUnit(name,'ally',1), b=rankedUnit('등무','enemy',2)
+    const fight=arena(a,b)
+    const chance=Math.min(100,Math.max(0,base+(battleAttributes(a)[1]-battleAttributes(b)[1])*.5))
+    const [forecast]=sevenArtPreview(fight,a,id,b)
+    assert.equal(forecast.chance,chance)
+    for(const success of [true,false]){
+      const sim=structuredClone(fight), [source,target]=sim.units
+      assert.ok(useSevenArt(sim,source,id,target,()=>success?chance-.01:chance))
+      assert.equal(target.hp-target.currentHP,forecast.damage)
+      assert.equal(!!sevenEffect(target,kind),success)
+      assert.equal(source.morale,80)
+    }
+  }
+})
+
+test('광역 책략 표시는 조준 거리 밖의 효과 칸과 빈칸을 구분한다',()=>{
+  const caster=unit('곽가','ally',1), center=unit('조조','enemy',3)
+  caster.seven.loadout.arts[0]='lightning'
+  const battle=arena(caster,center)
+  const overlay=sevenArtOverlay(battle,caster,'lightning',center)
+  assert.ok(!overlay.range.some(p=>p.x===4 && p.y===3))
+  assert.ok(overlay.area.some(p=>p.x===4 && p.y===3))
+  assert.equal(overlay.area.length,7)
+  assert.deepEqual(sevenArtArea(battle,caster,'lightning',center),[center])
 })

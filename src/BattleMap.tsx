@@ -141,6 +141,9 @@ type MapProps = {
   moves?: Set<string>
   range?: Set<string>
   affected?: Set<string>
+  castRange?: Set<string>
+  effectArea?: Set<string>
+  aim?: Point
   flooded?: readonly Point[]
   burning?: readonly Point[]
   extinguishedTerrain?: readonly string[]
@@ -292,7 +295,10 @@ export default function BattleMap(props: MapProps) {
   const [keyboardCell, setKeyboardCell] = useState<Point | null>(null)
   const cursorUnit = keyboardCell && props.units?.find(unit => unit.currentHP > 0 && key(unit) === key(keyboardCell))
   const cursorAction = keyboardCell && (props.moves?.has(key(keyboardCell)) ? '이동 가능'
-    : props.range?.has(key(keyboardCell)) ? '명령 범위' : '일반 지형')
+    : props.affected?.has(key(keyboardCell)) ? '실제 적용 대상'
+    : props.effectArea?.has(key(keyboardCell)) ? '효과 범위'
+    : props.range?.has(key(keyboardCell)) ? '선택 가능'
+    : props.castRange?.has(key(keyboardCell)) ? '사거리 안, 선택 불가' : '일반 지형')
 
   useEffect(() => {
     current.current = props
@@ -456,7 +462,7 @@ export default function BattleMap(props: MapProps) {
               if (elapsed >= duration) current.current.onPlaybackEnd?.()
             }
             redraw.current = () => {
-              const { map, units = [], selected, moves, range, path = [], targets, events, affected, burning, extinguishedTerrain } = current.current
+              const { map, units = [], selected, moves, range, path = [], targets, events, affected, castRange, effectArea, aim, burning, extinguishedTerrain } = current.current
               const poses = new Map<string, { point?: Point; facing: Facing; step?: number }>()
               let enemy = false
               let banner = false
@@ -608,6 +614,10 @@ export default function BattleMap(props: MapProps) {
                   fillCell(terrainGraphics, point, 0xe85e24, 0.45)
                 }
                 if (floodedCells.has(location)) fillCell(terrainGraphics, point, 0x168ce2, 0.48)
+                if (castRange?.has(location)) {
+                  fillCell(graphics, point, 0x69bcff, 0.14)
+                  outlineCell(graphics, point, 0x80ccff, 1, 0.85, 2)
+                }
                 if (range?.has(location)) {
                   fillCell(graphics, point, 0xf18767, 0.24, 1)
                   outlineCell(graphics, point, 0xf79d80, 1, 0.65, 3)
@@ -617,10 +627,16 @@ export default function BattleMap(props: MapProps) {
                   outlineCell(graphics, point, 0x9edce9, 1, 0.8, 3)
                 }
               }))
+              for (const cell of effectArea ?? []) {
+                const [x,y] = cell.split(',').map(Number)
+                fillCell(graphics, {x,y}, 0xffcf63, 0.28)
+                outlineCell(graphics, {x,y}, 0xffd779, 1, 0.85, 2)
+              }
               for (const cell of affected ?? []) {
                 const [x, y] = cell.split(',').map(Number)
                 fillCell(graphics, { x, y }, 0xffd066, 0.55)
               }
+              if (aim) outlineCell(graphics, aim, 0xffffff, 1, 1, 4)
               const origin = units.find((unit) => unit.id === selected)
               if (origin && path.length) {
                 graphics.lineStyle(5, 0xdaf9ff, 0.92).beginPath()

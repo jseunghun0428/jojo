@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { campaignReducer, createCampaign, draftCost, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { officers, officerById } from '../src/data.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
-import { assignedSkills, assignedSlots, baseSkills, emptySlots, hasTrait, sevenArtCategory, sevenArts, sevenOfficers, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
+import { assignedSkills, assignedSlots, baseSkills, emptySlots, hasTrait, sevenArtCategory, sevenArts, sevenOfficers, subTraits } from '../src/seven-abilities.ts'
 import { grades, gradeOf, openingIds, termsFor } from '../src/seven-ranks.ts'
 
 const act = (s,a) => campaignReducer(s,a,expeditionCampaign)
@@ -29,66 +29,60 @@ test('등급 명단은 전체 장수를 한 번씩 포함하며 모든 장수에
   const names=Object.values(grades).flatMap(g=>g.names.split(' '))
   assert.deepEqual(names.sort(),Object.keys(sevenOfficers).sort())
   assert.equal(names.filter(name=>!baseSkills(name).traitId).length,0)
-  for(const [name,grade,trait,art] of [
-    ['장합','A','속공','돌파'],['장료','S','진격','돌파'],['조인','A','철벽','방패진'],
+  for(const [name,grade,trait] of [
+    ['장합','A','속공'],['장료','S','진격'],['조인','A','철벽'],
 
   ]){
     const b=baseSkills(name)
-    assert.deepEqual([gradeOf(name),b.trait.name,b.art.name],[grade,trait,art])
+    assert.deepEqual([gradeOf(name),b.trait.name],[grade,trait])
   }
 })
-test('all 137 officers have three assigned traits and arts from the first stage in both factions',()=>{
-  for(const name of Object.keys(sevenOfficers)){
-    const b=baseSkills(name)
-    assert.equal(b.trait.name,(b.traitId ? subTraits[b.traitId] : sevenOfficers[name].trait).name)
-    assert.ok(Object.hasOwn(subArts,b.artId),name)
-    assert.equal(b.art,subArts[b.artId])
-    assert.equal(sevenArts(name,{ranked:true,loadout:emptySlots()})[0].id,b.artId)
-    assert.ok(b.trait.name && b.art.name && (!b.art.troop || b.art.troop===sevenOfficers[name].troop),name)
-    assert.deepEqual(assignedSlots(name,1),{traits:assignedSkills(name).traits.slice(1),arts:assignedSkills(name).arts.slice(1)},name)
+const tactics={
+  shield:['방패진','쇄진','구원','호위','강격'],
+  spear:['횡격','창벽','관창','견제','연격'],
+  cavalry:['돌격','돌파','가사','쇄도','이탈'],
+  crossbow:['원사','화시','난사','관사','표사']
+}
+const strategies=['낙뢰','열화','낙석','격류','교란','봉책','보급','진정']
+function assertFixedArts(unit) {
+  const list=sevenArts(unit.name,unit.seven)
+  assert.equal(new Set(list.map(a=>a.id)).size,13,unit.name)
+  for(const [category,expected] of [['전법',tactics[sevenOfficers[unit.name].troop]],['책략',strategies]]) {
+    const actual=list.filter(({art})=>sevenArtCategory(art)===category).map(({art})=>art.name)
+    assert.deepEqual(actual.sort(),[...expected].sort(),unit.name)
+  }
+}
+
+test('양 진영은 첫 전장부터 기존 특기 3종과 병종 전법 5개·공통 책략 8개를 사용한다',()=>{
+  for(const name of Object.keys(sevenOfficers)) {
+    assertFixedArts({name,seven:{ranked:true,loadout:emptySlots()}})
+    const ids=assignedSkills(name).traits
+    assert.equal(new Set(ids).size,3,name)
+    assert.equal(ids[0],baseSkills(name).traitId,name)
   }
   for(let n=1;n<=50;n++){
     const battle=act(n===1?start:{...camp,stage:n-1},{type:'deploy'}).battle
-    for(const u of battle.units){
-      const arts=sevenArts(u.name,u.seven)
-      assert.equal(new Set(arts.map(a=>a.id)).size,3)
-      assert.equal(arts.length,3)
-      const b=baseSkills(u.name)
-      assert.equal(arts[0].art,b.art)
-      assert.ok(validSevenLoadout(u.name,u.seven.loadout))
-      assert.equal(u.seven.loadout.traits.filter(Boolean).length,2)
-      for(const trait of assignedSkills(u.name).traits) assert.ok(hasTrait(u.name,u.seven,trait),u.name)
-      assert.deepEqual(u.seven.loadout,assignedSlots(u.name,n))
-      if(b.traitId){
-        assert.ok(hasTrait(u.name,u.seven,b.traitId))
-        assert.ok(!u.seven.loadout.traits.includes(b.traitId))
-      }
+    for(const unit of battle.units){
+      assertFixedArts(unit)
+      assert.equal(unit.morale,100,unit.name)
+      assert.deepEqual(unit.seven.loadout.traits,assignedSlots(unit.name,n).traits)
+      for(const trait of assignedSkills(unit.name).traits) assert.ok(hasTrait(unit.name,unit.seven,trait),unit.name)
     }
   }
 })
-test('137명 기본 능력 3종은 확정 배정표와 일치하고 병종 및 개별 중복 검사를 통과한다',()=>{
+
+test('137명 기본 특기 3종은 확정 배정표와 일치한다',()=>{
   const lines=readFileSync(new URL('../장수-능력-3슬롯-배정표.md',import.meta.url),'utf8').split(/\r?\n/)
-  const names=new Set(), combinations=new Set()
-  const strategyCounts=new Set()
+  const names=new Set()
   for(const line of lines){
     if(!/^\| [SABC] \|/.test(line)) continue
-    const [grade,name,,stats,traitNames,artNames]=line.split('|').slice(1,-1).map(x=>x.trim())
+    const [grade,name,,,traitNames]=line.split('|').slice(1,-1).map(x=>x.trim())
     const skills=assignedSkills(name)
-    strategyCounts.add(skills.arts.filter(id=>sevenArtCategory(subArts[id])==='책략').length)
     assert.equal(gradeOf(name),grade,name)
     assert.deepEqual(skills.traits.map(id=>subTraits[id].name),traitNames.split(' · '),name)
-    assert.deepEqual(skills.arts.map(id=>subArts[id].name),artNames.split(' · '),name)
-    assert.equal(skills.traits[0],baseSkills(name).traitId,name)
-    assert.equal(skills.arts[0],baseSkills(name).artId,name)
-    assert.equal(new Set(skills.traits).size,3,name)
-    assert.equal(new Set(skills.arts).size,3,name)
-    assert.ok(skills.arts.every(id=>!subArts[id].troop || subArts[id].troop===sevenOfficers[name].troop),name)
-    assert.ok(!names.has(name),name);names.add(name)
-    const combo=[...skills.traits].sort().join(',')+'|'+[...skills.arts].sort().join(',')
-    assert.ok(!combinations.has(combo),name);combinations.add(combo)
+    assert.ok(!names.has(name),name); names.add(name)
   }
   assert.equal(names.size,137)
-  assert.deepEqual([...strategyCounts].sort(),[0,1,2,3])
 })
 
 test('첫 전장의 이전 전투 저장을 불러오면 양 진영의 미해금 특기가 기본 배정으로 복구된다',()=>{
@@ -101,25 +95,12 @@ test('첫 전장의 이전 전투 저장을 불러오면 양 진영의 미해금
     const restored=loadCampaign('expedition')
     assert.equal(restored.stage,1)
     for(const unit of restored.battle.units) {
-      assert.deepEqual(unit.seven.loadout,assignedSlots(unit.name,1))
+      assert.deepEqual(unit.seven.loadout.traits,assignedSlots(unit.name,1).traits)
+      assertFixedArts(unit)
       assert.ok(assignedSkills(unit.name).traits.every(trait=>hasTrait(unit.name,unit.seven,trait)))
     }
   }finally{delete globalThis.localStorage}
 })
-
-test('연격은 전 병종 공용이고 가사는 기병 전용이다',()=>{
-  for(const id of ['shieldPush','hitRun','suppress','push']) assert.equal(subArts[id],undefined)
-  const arts=Object.values(subArts)
-  assert.equal(arts.filter(a=>!a.troop).length,19)
-  for(const troop of ['shield','spear','cavalry','crossbow']){
-    assert.equal(arts.filter(a=>a.troop===troop).length,troop==='shield'?3:troop==='spear'?4:5)
-    assert.equal(validSevenLoadout(Object.keys(sevenOfficers).find(n=>sevenOfficers[n].troop===troop),
-      {...emptySlots(),arts:['mountedShot',null]}),troop==='cavalry')
-    const name=Object.keys(sevenOfficers).find(n=>sevenOfficers[n].troop===troop && baseSkills(n).artId!=='thrust')
-    assert.ok(validSevenLoadout(name,{...emptySlots(),arts:['thrust',null]}))
-  }
-})
-
 
 test('이전 저장의 보관함과 장착 정보는 제거하고 진행 중 전투의 기본 능력을 복구한다',()=>{
   let raw
@@ -130,6 +111,8 @@ test('이전 저장의 보관함과 장착 정보는 제거하고 진행 중 전
     unit.seven.loadout={traits:[null,null],arts:['heal',null]}
     unit.seven.healed=25
     unit.seven.cooldowns.heal=1
+    delete fresh.battle.sevenMoraleBudget
+    unit.morale=35
     const old={...fresh,stock:{traits:{assault:1},arts:{heal:1}},
       lastDraw:{kind:'arts',ids:['heal']},abilityLoadouts:{[unit.id]:unit.seven.loadout}}
     saveCampaign(old,'expedition')
@@ -138,11 +121,15 @@ test('이전 저장의 보관함과 장착 정보는 제거하고 진행 중 전
     assert.equal(loaded.gold,old.gold)
     assert.equal(loaded.stage,old.stage)
     const restored=loaded.battle.units.find(u=>u.id===unit.id)
-    assert.deepEqual(restored.seven.loadout,assignedSlots(unit.name,loaded.stage))
+    assert.deepEqual(restored.seven.loadout.traits,assignedSlots(unit.name,loaded.stage).traits)
+    assertFixedArts(restored)
     assert.equal(restored.currentHP,unit.currentHP)
     assert.equal(restored.seven.healed,25)
-    assert.equal(restored.seven.cooldowns.heal,1)
+    assert.equal(restored.seven.cooldowns.heal,undefined)
+    assert.equal(restored.morale,100)
+    restored.morale=45
     saveCampaign(loaded,'expedition')
+    assert.equal(loadCampaign('expedition').battle.units.find(u=>u.id===unit.id).morale,45)
     assert.equal(Object.hasOwn(loadCampaign('expedition'),'stock'),false)
   } finally { delete globalThis.localStorage }
 })

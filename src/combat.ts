@@ -14,7 +14,7 @@ import { TACTIC_ENERGY_COST, warArtEnergyCost, warArts } from './war-arts.ts'
 import type { BattleElement, WarArtId } from './war-arts.ts'
 import { cellCenter, gridDistance, hexDirection, hexStep, neighbors, validCell } from './grid.ts'
 import type { Grid } from './grid.ts'
-import { beginSevenTurn, finishSevenTurn, sevenAfterAttack, sevenAIPlan, sevenDamage, sevenEffect, sevenHit, sevenMovement, sevenPhysicalStats, sevenTravelCost, recoverSevenAttack, useSevenArt, walkSeven } from './seven-combat.ts'
+import { beginSevenTurn, finishSevenTurn, sevenAfterAttack, sevenAIPlan, sevenDamage, sevenEffect, sevenHit, sevenMovement, sevenPhysicalStats, sevenTravelCost, recoverSevenAttack, useSevenArt, walkSeven, withSevenKillRewards } from './seven-combat.ts'
 import { baseSkills, hasTrait, sevenClasses, sevenOfficers } from './seven-abilities.ts'
 import type { SevenState } from './seven-abilities.ts'
 
@@ -62,6 +62,7 @@ export type Battle = {
   lateBattle?: boolean
   research?: Research
   enemyResearch?: Research
+  sevenMoraleBudget?: true
   sevenTraps?: (Point & { source: string; side: Unit['side'] })[]
   map: readonly string[]; units: Unit[]; round: number; result: 'win' | 'loss' | null; log: string[]
   stageName?: string
@@ -532,7 +533,7 @@ function recordImpacts(battle: Battle, source: Unit, aim: Point, [first, ...addi
 }
 
 function applyImpact(battle: Battle, source: Unit, target: Unit, kind: BattleImpact['kind'], roll: () => number, art?: ImpactArt) {
-  recordImpacts(battle, source, target, [resolveImpact(battle, source, target, kind, roll, art)])
+  withSevenKillRewards(battle, () => recordImpacts(battle, source, target, [resolveImpact(battle, source, target, kind, roll, art)]))
 }
 
 function strike(battle: Battle, attacker: Unit, target: Unit, fire: boolean, roll: () => number) {

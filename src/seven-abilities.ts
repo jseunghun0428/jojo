@@ -1,6 +1,7 @@
 import type { Role } from './unit-classes.ts'
 
-export const BASE_MORALE = 50
+export const BASE_MORALE = 100
+const LEGACY_BASE_MORALE = 50
 export const moraleBands = [
   { min: 81, name: '사기충천', dealt: 10, taken: -5 },
   { min: 61, name: '고양', dealt: 5, taken: 0 },
@@ -8,7 +9,7 @@ export const moraleBands = [
   { min: 21, name: '저하', dealt: -5, taken: 0 },
   { min: 0, name: '붕괴', dealt: -10, taken: 5 },
 ]
-export function moraleBand(value = BASE_MORALE) {
+export function moraleBand(value = LEGACY_BASE_MORALE) {
   return moraleBands.find(band => value >= band.min)!
 }
 
@@ -139,9 +140,10 @@ export const passiveRules: Record<string, Passive> = {
 }
 
 export type SevenArt = {
-  category?: '전법' | '책략'; politicalHeal?: boolean
+  category?: '전법' | '책략'; politicalHeal?: boolean; moraleCost?: number
+  controlChanceBase?: number; effectTurns?: number
   name: string; cooldown: 1 | 2; range: number; target: 'enemy' | 'ally' | 'cell'; school?: 'physical' | 'strategy'
-  power?: number; radius?: number; shape?: 'fan' | 'around' | 'chain'; maxTargets?: number; troop?: SevenClass
+  power?: number; radius?: number; shape?: 'fan' | 'around' | 'chain' | 'aimLine' | 'aimFan'; maxTargets?: number; troop?: SevenClass
   effects?: Partial<Record<SevenEffectKind, number>>; selfEffects?: Partial<Record<SevenEffectKind, number>>
   heal?: number; drain?: number; morale?: number; selfMorale?: number; cleanse?: boolean; removeBuff?: boolean; fire?: boolean
   push?: boolean; movement?: 'approach' | 'through' | 'retreat' | 'rescue' | 'displace' | 'retreatSafe'; requirement?: 'forest' | 'water'
@@ -202,9 +204,9 @@ export const subTraits: Record<string, Passive & { name: string }> = {
   aide: { name: '보좌', description: '인접 아군이 받는 피해 5% 감소. 중첩 불가.' },
   trail: { name: '험로답파', description: '숲·산지 이동 비용 -1. 최소 1.' },
   haste: { name: '속공', description: '행동 순서 점수 +8.' },
-  elated: { name: '고양', description: '적 격파 시 사기 추가 +5, 자신의 출전 병력 3% 회복.' },
+  elated: { name: '고양', description: '적 직접 격파 시 사기 추가 +5로 총 +10 회복. 사기 보상은 행동당 한 번이다. 기존 병력 3% 회복 효과도 적용한다.' },
   medicine: { name: '의술', description: '병력 회복 효과 +20%.' },
-  order: { name: '군율', description: '자신의 사기 손실 50% 감소.' },
+  order: { name: '군율', description: '기본 원정의 사기 소모에는 적용되지 않는다. 현행 사기 규칙에서는 발동하지 않는다.' },
   prepare: { name: '정비', description: '대기 시 다음 두 차례 동안 받는 피해 10% 감소.' },
   advance: { name: '진격', description: '2칸 이상 이동한 차례에 물리 공격 피해 +15%.' },
   marksman: { name: '명사', description: '거리 2칸 이상인 적에게 물리 공격 피해 +15%.' },
@@ -215,7 +217,7 @@ export const subTraits: Record<string, Passive & { name: string }> = {
   formationGuard: { name: '결진', description: '방패병 또는 창병인 아군과 인접하면 받는 물리 피해 10% 감소.' },
   vigilance: { name: '경계', description: '매 라운드 처음 받는 직접 피해 15% 감소.' },
   clearMind: { name: '명경', description: '받는 확률형 상태이상 성공률 -10%p.' },
-  rally: { name: '독려', description: '자신이 사용하는 아군 사기 상승 전법의 효과 +5.' },
+  rally: { name: '독려', description: '현행 전법·책략에는 아군 사기 상승 기술이 없어 발동하지 않는다.' },
   guardian: { name: '진호', description: '자신이 부여하는 단일 대상 방어 강화 효과 +3%p.' },
   physician: { name: '명의', description: '현재 병력이 출전 병력의 30% 이하인 아군 치료 효과 +30%. 의술과 중복 시 더 큰 효과만 적용.' },
   loneWolf: { name: '독행', description: '인접 아군이 없으면 물리·책략 피해 +15%.' },
@@ -226,9 +228,9 @@ export const subArts: Record<string, SevenArt> = {
   escort: { category: '전법', ...templates.protect, name: '호위', cooldown: 2, selfEffects: undefined },
   thrust: { category: '전법', ...templates.thrust, name: '연격', troopRange: true, cooldown: 2, power: 60, hits: 2 },
   lightning: { category: '책략', ...templates.strategy, name: '낙뢰', cooldown: 2, power: 60, radius: 1, extraHitChance: 60 },
-  fire: { category: '책략', ...templates.fire, name: '열화', power: 100, radius: 1 },
-  rock: { category: '책략', ...templates.strategy, name: '낙석', power: 75, radius: 1, effects: { confusion: 1 } },
-  water: { category: '책략', ...templates.strategy, name: '격류', power: 100, radius: 1, flood: true },
+  fire: { category: '책략', ...templates.fire, name: '열화', power: 100, shape: 'aimLine', maxTargets: 3 },
+  rock: { category: '책략', ...templates.strategy, name: '낙석', power: 120, effects: { confusion: 1 } },
+  water: { category: '책략', ...templates.strategy, name: '격류', power: 100, shape: 'aimFan', maxTargets: 3, flood: true },
   disrupt: { category: '책략', name: '교란', cooldown: 2, range: 2, target: 'enemy', effects: { confusion: 1 } },
   heal: { category: '책략', ...templates.heal, name: '보급', heal: 0.1, politicalHeal: true, cleanse: false },
   calm: { category: '책략', ...templates.cleanse, cooldown: 2, name: '진정', effects: undefined },
@@ -694,9 +696,39 @@ export function makeSevenState(name: string, value?: SevenLoadout): SevenState {
   return { loadout: { traits: [...selected.traits], arts: [...selected.arts] }, cooldowns: {}, effects: [], turn: 0,
     begunRound: 0, healed: 0, survived: false, moved: 0, daily: {}, pinImmuneUntil: -1 }
 }
+const fixedTroopArts: Record<SevenClass, readonly string[]> = {
+  shield: ['shieldWall', 'shieldPin', 'shieldRescue', 'escort', 'strike'],
+  spear: ['sweep', 'spearWall', 'spearBreak', 'spearSlow', 'thrust'],
+  cavalry: ['charge', 'breakthrough', 'mountedShot', 'cavalryRush', 'cavalryRetreat'],
+  crossbow: ['longShot', 'fireArrow', 'volley', 'piercingShot', 'markShot'],
+}
+const commonStrategies = ['lightning', 'fire', 'rock', 'water', 'disrupt', 'sealStrategy', 'heal', 'calm']
+const fixedArtChanges: Record<string, Partial<SevenArt>> = {
+  shieldPin: { moraleCost: 20, controlChanceBase: 70, effectTurns: 1 },
+  spearSlow: { moraleCost: 20, controlChanceBase: 80 },
+  markShot: { moraleCost: 20 },
+  spearBreak: { power: 65, strategyPower: 20 },
+  mountedShot: { power: 70, strategyPower: 20 },
+  cavalryRetreat: { moraleCost: 10 },
+  lightning: { moraleCost: 25 }, fire: { moraleCost: 25 },
+  rock: { moraleCost: 25 }, water: { moraleCost: 25 },
+  disrupt: { moraleCost: 20 }, sealStrategy: { moraleCost: 20 },
+  calm: { moraleCost: 10 },
+}
+const fixedArtsByTroop = Object.fromEntries(Object.entries(fixedTroopArts).map(([troop, ids]) => [
+  troop,
+  [...ids, ...commonStrategies].map(id => ({
+    id, art: { ...subArts[id], moraleCost: 15, ...fixedArtChanges[id] },
+  })),
+])) as Record<SevenClass, { id: string; art: SevenArt }[]>
+
+export function sevenFixedArts(name: string) {
+  return fixedArtsByTroop[sevenOfficers[name].troop]
+}
+
 export function sevenArts(name: string, state: SevenState): { id: string; art: SevenArt }[] {
-  const base = state.ranked ? baseSkills(name) : undefined
-  return [{ id: base?.artId ?? signatureId(name), art: base?.art ?? sevenOfficers[name].art }, ...state.loadout.arts.flatMap(id => id ? [{ id, art: subArts[id] }] : [])]
+  if (state.ranked) return sevenFixedArts(name)
+  return [{ id: signatureId(name), art: sevenOfficers[name].art }, ...state.loadout.arts.flatMap(id => id ? [{ id, art: subArts[id] }] : [])]
 }
 export const sevenArtKinds = ['공격', '방어', '책략', '보조'] as const
 export function sevenArtKind(art: SevenArt): typeof sevenArtKinds[number] {
@@ -714,9 +746,12 @@ export function sevenArtDescription(art: SevenArt) {
   if (art.power) text.push(`${art.school === 'strategy' ? '책략' : '물리'} ${art.power}%${art.hits ? ` ×${art.hits}` : ''}`)
   if (art.movingPower) text.push(`이동 후 물리 ${art.movingPower}%`)
   if (art.extraHitChance) text.push(`1~3회 · 범위 전체 추가 타격 확률 ${art.extraHitChance}%`)
-  if (art.strategyPower) text.push(`+ 책략 ${art.strategyPower}% · 발화 ${art.igniteChance}%`)
+  if (art.strategyPower) text.push(`+ 책략 ${art.strategyPower}%`)
+  if (art.igniteChance) text.push(`발화 ${art.igniteChance}%`)
   if (art.flood) text.push('수상 2턴 · 해당 칸의 부대 공격력 -15%')
   if (art.shape === 'fan') text.push('범위 부채꼴')
+  else if (art.shape === 'aimLine') text.push('범위 직선 3칸')
+  else if (art.shape === 'aimFan') text.push('범위 부채꼴 3칸')
   else if (art.linePower) text.push(`직선 뒤의 적 추가 물리 ${art.linePower}%`)
   else if (art.radius || art.extinguish) text.push(`범위 ${(art.extinguish ? 1 : art.radius!) + 1}hex`)
   if (art.maxTargets && art.maxTargets > 1) text.push(`최대 ${art.maxTargets}부대`)
@@ -735,6 +770,7 @@ export function sevenArtDescription(art: SevenArt) {
       text.push(`${status}${labels[key as SevenEffectKind]} ${value > 0 ? '+' : ''}${value}${key === 'move' ? '칸' : '%'}`)
     }
   }
+  if (art.controlChanceBase !== undefined) text.push(`성공률 ${art.controlChanceBase}% + 지력 차이 × 0.5%p (0~100%)`)
   if (art.statusChance) text.push('성공률 50% + 지력 차이 × 0.5%p (20~80%)')
   if (art.morale) text.push(`대상 사기 ${art.morale > 0 ? '+' : ''}${art.morale}`)
   if (art.selfMorale) text.push(`자신·인접 아군 사기 +${art.selfMorale}`)
@@ -753,6 +789,7 @@ export function sevenArtDescription(art: SevenArt) {
   if (art.trap) text.push('빈칸 함정 · 진입 시 저지 · 시전자당 1개')
   if (art.extinguish) text.push('주변 소화')
   if (art.selfEffects) text.push('자신에게 ' + Object.entries(art.selfEffects).map(([key, v]) => `${labels[key as SevenEffectKind]} ${v! > 0 ? '+' : ''}${v}%`).join(', '))
-  if (art.effects || art.selfEffects) text.push(`기본 지속 ${SEVEN_EFFECT_TURNS}턴`)
-  return `[${sevenArtKind(art)}] 쿨타임 ${art.cooldown - 1}턴 · 사거리 ${art.troopRange ? '병종 사거리' : art.range + 'hex'} · ${text.join(' · ')}`
+  if (art.effects || art.selfEffects) text.push(`기본 지속 ${art.effectTurns ?? SEVEN_EFFECT_TURNS}턴`)
+  const cost = art.moraleCost === undefined ? `쿨타임 ${art.cooldown - 1}턴` : `사기 ${art.moraleCost} 소모`
+  return `[${sevenArtKind(art)}] ${cost} · 사거리 ${art.troopRange ? '병종 사거리' : art.range + 'hex'} · ${text.join(' · ')}`
 }

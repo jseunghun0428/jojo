@@ -13,7 +13,7 @@ import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops,
 import { studies, tiers, unlockedTier, studyCost, removeRetiredStudies, recruitCounts, recruitCost, type Study, type Research } from './research.ts'
 import type { SpoilCounts } from './expedition.ts'
 import { openingIds, suggestedIds, termsFor } from './seven-ranks.ts'
-import { assignedSlots, sevenOfficers } from './seven-abilities.ts'
+import { assignedSlots, BASE_MORALE, sevenOfficers } from './seven-abilities.ts'
 import { beginSevenTurn, prepareSevenUnit } from './seven-combat.ts'
 
 export type CampaignGrowth = { level: number; xp: number }
@@ -487,7 +487,12 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web', strict = fal
                 unit.seven = { ...unit.seven!, ...existing, loadout: resolved }
               }
               unit.seven!.ranked = true
+              unit.seven!.cooldowns = {}
+              unit.morale = save.battle.sevenMoraleBudget && Number.isFinite(unit.morale)
+                ? Math.max(0,Math.min(BASE_MORALE,unit.morale!))
+                : BASE_MORALE
             }
+            save.battle.sevenMoraleBudget = true
             resumeInitiativeBattle(save.battle)
             const active = save.battle.units.find(unit => unit.id === save.battle!.initiative?.order[save.battle!.initiative.index])
             if (active) beginSevenTurn(save.battle, active)

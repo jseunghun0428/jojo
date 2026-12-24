@@ -4,7 +4,7 @@ import { campaignReducer, createCampaign } from '../src/campaign.ts'
 import { expeditionCampaign, troopBudget, troopCapacity, assignedTroops } from '../src/expedition.ts'
 import { initiativeQueue } from '../src/combat.ts'
 import { sevenAIPlan, sevenTroop } from '../src/seven-combat.ts'
-import { moraleBand, sevenClasses } from '../src/seven-abilities.ts'
+import { sevenClasses } from '../src/seven-abilities.ts'
 import { officers, officerById } from '../src/data.ts'
 import { studies, tiers, unlockedTier, studyCost, recruitCounts, recruitCost } from '../src/research.ts'
 
@@ -19,12 +19,12 @@ const teams={
   책략:'곽가 주유 제갈량 사마의', 회복:'유비 노숙 순욱 조인', 혼합:'조조 관우 장료 하후연',
 }
 const plans={
-  없음:[], 병력:['capacity'], 절반:['capacity','capacity','shieldAttack','shieldDefense','morale'],
-  균형:['capacity','capacity','shieldDefense','capacity','crossbowAttack','morale'],
-  공격:['shieldAttack','crossbowAttack','capacity','capacity','morale'],
+  없음:[], 병력:['capacity'], 절반:['capacity','capacity','shieldAttack','shieldDefense'],
+  균형:['capacity','capacity','shieldDefense','capacity','crossbowAttack'],
+  공격:['shieldAttack','crossbowAttack','capacity','capacity'],
   방어:['capacity','shieldDefense','capacity','crossbowDefense','medic'],
   특화:['crossbowAttack','armyAttack','capacity','crossbowDefense','capacity','spearAttack','armyDefense'],
-  군수:['levy','medic','capacity','capacity','capacity','morale'],
+  군수:['levy','medic','capacity','capacity','capacity'],
 }
 const rows=[], cache=new Map()
 function start(team){
@@ -93,7 +93,7 @@ function fight(state){
   while(!battle.result && actions<600 && battle.round<=60){
     const unit=initiativeQueue(battle)[0]
     assert.ok(unit,stage.name+' missing active unit')
-    const band=moraleBand(unit.morale).name
+    const band=String(Math.floor((unit.morale ?? 100) / 25) * 25)
     if(!unit.moved) turns++
     if(!unit.moved) morale[unit.side][band]=(morale[unit.side][band]??0)+1
     let action

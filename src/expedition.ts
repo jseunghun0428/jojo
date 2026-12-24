@@ -152,6 +152,7 @@ export const isLateRegularStage = (stage: Stage) =>
 
 export function prepareExpedition(battle: Battle, stage: Stage, state: Campaign) {
   battle.research = { ...state.research }
+  battle.sevenMoraleBudget = true
   battle.enemyResearch = enemyResearchFor(stage)
   const counts = state.spoils ?? {}
   const chief = stage.expedition?.chief
@@ -166,7 +167,7 @@ export function prepareExpedition(battle: Battle, stage: Stage, state: Campaign)
   let enemyIndex = 0
   for (const unit of battle.units) {
     const ally = unit.side === 'ally'
-    unit.morale = ally ? Math.min(100, BASE_MORALE + (state.research?.morale ?? 0) * 3 + (counts.drum ?? 0) * 10) : BASE_MORALE
+    unit.morale = BASE_MORALE
     unit.fieldAttack = ally ? (counts.blade ?? 0) * 4 : 0
     unit.fieldDefense = ally ? (counts.armor ?? 0) * 4 : 0
     const max = ally ? assignedTroops(state, unit.id)

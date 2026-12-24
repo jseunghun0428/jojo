@@ -10,7 +10,6 @@ export const studies = {
   armyDefense: study('전군', '전군 피해 감소', '받는 피해 -3%'),
   levy: study('군수', '징병 제도', '병력 모집 비용 -6%'),
   medic: study('군수', '의무대', '승리 시 손실 병력의 6% 예비 복귀'),
-  morale: study('군수', '군기 확립', '시작 사기 +3', 5),
   shieldAttack: offense('방패병', '방패병 무예'),
   shieldDefense: defense('방패병', '철갑 단련'),
   spearAttack: offense('창병', '창술 단련'),
@@ -28,7 +27,7 @@ export const tiers: { name: string; ids: Study[] }[] = [
   { name: '병종별 피해 증가', ids: ['shieldAttack', 'spearAttack', 'cavalryAttack', 'crossbowAttack'] },
   { name: '병종별 피해 감소', ids: ['shieldDefense', 'spearDefense', 'cavalryDefense', 'crossbowDefense'] },
   { name: '군제 개혁 II', ids: ['capacityII'] },
-  { name: '군수 강화', ids: ['morale', 'levy', 'medic'] },
+  { name: '군수 강화', ids: ['levy', 'medic'] },
   { name: '전군 강화', ids: ['armyAttack', 'armyDefense'] },
 ]
 
@@ -53,7 +52,12 @@ export function removeRetiredStudies(research?: Research) {
     }
     delete legacy[id]
   }
-  for (const id of ['levy', 'medic', 'morale'] as const) {
+  const retiredMorale = legacy.morale ?? 0
+  if (Number.isInteger(retiredMorale) && retiredMorale > 0 && retiredMorale <= 6) {
+    for (let level = 0; level < retiredMorale; level++) refund += 80 + 30 * level
+  }
+  delete legacy.morale
+  for (const id of ['levy', 'medic'] as const) {
     if (research[id] === 6) {
       research[id] = 5
       refund += studyCost(id, 5)
