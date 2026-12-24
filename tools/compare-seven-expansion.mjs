@@ -66,7 +66,8 @@ for (const scenario of scenarios) {
       assert.equal(new Set(live.map(u => u.x + ',' + u.y)).size, live.length, 'Overlapping units')
       for (const u of state.battle.units) {
         assert.ok(Number.isFinite(u.currentHP) && u.currentHP >= 0 && u.currentHP <= u.hp, 'Invalid troops')
-        assert.ok(u.seven.healed <= Math.floor(u.hp * .2), 'Healing cap exceeded')
+        assert.ok(Number.isFinite(u.seven.healed) && u.seven.healed >= 0, 'Invalid healing')
+        if (u.stats) assert.equal(u.hp + u.seven.healed - u.stats.received, u.currentHP, 'Troop accounting mismatch')
       }
     }
     const loss = side => {

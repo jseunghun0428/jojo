@@ -6,7 +6,7 @@ import { officers } from '../src/data.ts'
 import { campaignReducer, createCampaign, loadCampaign, saveCampaign } from '../src/campaign.ts'
 import { expeditionCampaign } from '../src/expedition.ts'
 import { battleAttributes, canCounter, forecastAttack, forecastExchange, initiativeQueue, movementLimit, reachable, physicalStats, playBattle, resumeInitiativeBattle, startInitiativeBattle, warArtsFor } from '../src/combat.ts'
-import { assignedSlots, baseSkills, defaultSevenLoadout, resolveSevenSlots, sevenArtDescription, sevenArtKind, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
+import { assignedSlots, baseSkills, defaultSevenLoadout, sevenArtCategory, sevenArtDescription, sevenArtKind, sevenArts, sevenClasses, sevenOfficers, signatureId, subArts, subTraits, validSevenLoadout } from '../src/seven-abilities.ts'
 import { disruptionChance, addSevenEffect, beginSevenTurn, finishSevenTurn, healSeven, hasTroopAdvantage, lateBattleMultiplier, prepareSevenUnit, sevenAIPlan, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenDamage, sevenEffect, sevenHit, useSevenArt } from '../src/seven-combat.ts'
 
 const empty = () => ({ traits: [null,null], arts: [null,null] })
@@ -83,27 +83,7 @@ test('every playable officer and all enemy candidates have four-class abilities 
     assert.ok([1,2].includes(officer.art.cooldown),name)
     assert.ok(!sevenArtDescription(officer.art).includes('기력'))
   }
-  for(const art of Object.values(subArts)) assert.ok([1,2].includes(art.cooldown))
-})
-
-test('sub slots support removal, reject duplicates and class mismatch, and lock during combat',()=>{
-  let state=lobby(), id=state.lineup[0]
-  const removed={traits:[null,'medicine'],arts:['heal',null]}
-  assert.equal(reduce(state,{type:'abilityLoadout',id,loadout:removed}),state)
-  state={...state,stock:{traits:{medicine:2},arts:{heal:2,charge:1}}}
-  state=reduce(state,{type:'abilityLoadout',id,loadout:removed})
-  assert.deepEqual(state.abilityLoadouts[id],removed)
-  for(const invalid of [
-    {traits:['medicine','medicine'],arts:['heal',null]},
-    {traits:[null,null],arts:['heal','heal']},
-    {traits:[null,null],arts:['charge',null]},
-    {traits:['__proto__',null],arts:[null,null]},
-  ]) assert.equal(reduce(state,{type:'abilityLoadout',id,loadout:invalid}),state)
-  const battle=reduce(state,{type:'deploy'})
-  const unit=battle.battle.units.find(u=>u.id===id)
-  assert.deepEqual(unit.seven.loadout,resolveSevenSlots(unit.name,1,removed))
-  assert.notDeepEqual(unit.seven.loadout,assignedSlots(unit.name,1))
-  assert.equal(reduce(battle,{type:'abilityLoadout',id,loadout:empty()}),battle)
+  for(const art of Object.values(subArts)) assert.ok(art.cooldown>=2,art.name)
 })
 
 test('new battles remove old arts and energy, give enemies individual stats, and separate shield defense',()=>{
@@ -121,8 +101,8 @@ test('new battles remove old arts and energy, give enemies individual stats, and
   }
 })
 
-test('cooldowns advance once per owner turn, independently; CD1 next turn and CD2 after one gap',()=>{
-  for(const [name,art,expected] of [['조운','charge',0],['관우','thrust',1],['관우',signatureId('관우'),1]]) {
+test('cooldowns advance once per owner turn, independently; displayed CD1 skips one owner turn',()=>{
+  for(const [name,art,expected] of [['조운','charge',1],['관우','thrust',1],['관우',signatureId('관우'),1]]) {
     const a=unit(name,'ally',1),b=unit('등무','enemy',2,3,8000)
     a.seven.loadout.arts=[subArts[art] ? art : 'thrust','sweep']
     a.facing='left'
@@ -184,6 +164,33 @@ test('healing cannot resurrect or refill the casualty budget with multiple heale
   assert.equal(c.seven.healed,800); assert.equal(c.currentHP,1200)
   c.currentHP=0; assert.equal(healSeven(battle,a,c,100),0)
   assert.equal(c.currentHP,0)
+})
+
+test('보급은 정치 비례 회복량을 예측하고 누적 20%를 넘겨 출전 병력까지 회복한다',()=>{
+  for(const name of ['유비','곽가','노숙']){
+    const source=unit(name,'ally',1), target=unit('장각','ally',2)
+    const fight=arena(source,target,unit('등무','enemy',9))
+    source.seven.loadout={traits:[null,null],arts:['heal',null]}
+    target.currentHP=400
+    target.seven.healed=1000
+    const expected=Math.floor(target.hp*battleAttributes(source)[3]/1000)
+    const [preview]=sevenArtPreview(fight,source,'heal',target)
+    assert.equal(preview.targetRecovery,expected)
+    assert.ok(useSevenArt(fight,source,'heal',target))
+    assert.equal(target.currentHP,400+expected)
+    assert.equal(target.seven.healed,1000+expected)
+    assert.equal(source.stats.healed,expected)
+    assert.ok(source.seven.cooldowns.heal>=2)
+    source.done=false; source.seven.cooldowns.heal=0
+    target.currentHP=target.hp-1
+    assert.equal(sevenArtPreview(fight,source,'heal',target)[0].targetRecovery,1)
+    assert.ok(useSevenArt(fight,source,'heal',target))
+    assert.equal(target.currentHP,target.hp)
+    source.done=false; source.seven.cooldowns.heal=0
+    target.currentHP=0
+    assert.equal(useSevenArt(fight,source,'heal',target),false)
+    assert.equal(target.currentHP,0)
+  }
 })
 
 test('stacked reductions cap at 35%, protection cannot recurse, and 주태 takes lethal damage',()=>{
@@ -514,7 +521,7 @@ test('planning respects hidden traps and leaves statistics and positions intact'
 
 test('catalogs agree with registered names, passive text, cooldown and range',()=>{
   const catalog=name=>readFileSync(new URL('../'+name+'-목록.md',import.meta.url),'utf8')
-  const traits=catalog('특기'), arts=catalog('전법')
+  const traits=catalog('특기'), arts=catalog('전법'), strategies=catalog('책략')
   for(const name of Object.keys(sevenOfficers)){
     const o=baseSkills(name)
     assert.ok(traits.includes([name,o.traitId?'공용':'미배정',o.trait.name].join(' | ')),name)
@@ -522,7 +529,12 @@ test('catalogs agree with registered names, passive text, cooldown and range',()
     if(!o.traitId) assert.equal(o.trait.name,'없음',name)
   }
   for(const t of Object.values(subTraits)) assert.ok(traits.includes(t.name+' | '+t.description),t.name)
-  for(const a of Object.values(subArts)) assert.ok(arts.includes([sevenArtKind(a),a.name,(a.cooldown-1)+'턴',a.troopRange?'병종 사거리':a.range+'hex'].join(' | ')),a.name)
+  for(const a of Object.values(subArts)) {
+    const row=[sevenArtKind(a),a.name,(a.cooldown-1)+'턴',a.troopRange?'병종 사거리':a.range+'hex'].join(' | ')
+    const isStrategy=sevenArtCategory(a)==='책략'
+    assert.ok((isStrategy?strategies:arts).includes(row),a.name)
+    assert.ok(!(isStrategy?arts:strategies).includes(row),a.name)
+  }
 })
 
 test('direct forecasts include lethal damage and actual redirected troops',()=>{
@@ -830,8 +842,8 @@ test('돌격과 돌파는 인접한 적만 조준하고 돌파는 대상 뒤 빈
   }
 })
 
-test('흡격은 초과 피해를 제외하고 회복 한도와 결손 병력까지만 흡수한다',()=>{
-  for(const [missing,healed,expected] of [[500,0,30],[500,795,5],[10,0,10],[0,0,0]]){
+test('흡격은 실제 피해의 30%를 결손 병력까지 회복하며 누적 20% 제한을 받지 않는다',()=>{
+  for(const [missing,healed,expected] of [[500,0,30],[500,795,30],[500,900,30],[10,0,10],[0,0,0]]){
     const a=unit('조조','ally',1), b=unit('등무','enemy',2)
     const battle=arena(a,b)
     a.seven.loadout.arts=['convert',null]
@@ -1004,6 +1016,30 @@ test('봉책은 책략 전법만 제한하고 명경은 확률형 상태 부여�
   assert.deepEqual(sevenArtTargets(fight,b,'fire'),[])
   assert.ok(sevenArtTargets(fight,b,'strike').length)
   assert.equal(canCounter(b,a,fight.grid),true)
+})
+
+test('전법 24종과 책략 12종을 구별하고 봉책은 지원 책략도 차단하되 화시는 허용한다',()=>{
+  const strategyIds=['lightning','fire','rock','water','disrupt','sealStrategy','intimidate','heal','calm','inspire','extinguish','advise']
+  assert.deepEqual(Object.keys(subArts).filter(id=>sevenArtCategory(subArts[id])==='책략').sort(),strategyIds.sort())
+  assert.equal(Object.keys(subArts).filter(id=>sevenArtCategory(subArts[id])==='전법').length,24)
+  assert.equal(sevenArtCategory(subArts.fireArrow),'전법')
+  for(const id of strategyIds){
+    const actor=unit('하후연','ally',2), friend=unit('유비','ally',1), foe=unit('등무','enemy',3)
+    const battle=arena(actor,friend,foe)
+    battle.burning=[{x:friend.x,y:friend.y,round:1}]
+    friend.currentHP-=1000
+    addSevenEffect(battle,foe,friend,'defense',-10)
+    actor.seven.loadout.arts=[id,'fireArrow']
+    const [aim]=sevenArtTargets(battle,actor,id)
+    assert.ok(aim,id)
+    addSevenEffect(battle,foe,actor,'silence',1)
+    assert.deepEqual(sevenArtTargets(battle,actor,id),[],id)
+    assert.equal(useSevenArt(battle,actor,id,aim),false,id)
+    assert.equal(actor.seven.cooldowns[id],undefined,id)
+    assert.ok(sevenArtTargets(battle,actor,'fireArrow').length,id)
+    assert.notEqual(sevenAIPlan(battle,actor)?.id,id)
+    assert.ok(useSevenArt(battle,actor,'fireArrow',foe,()=>99),id)
+  }
 })
 
 test('조언은 받는 피해나 물리 피해가 아니라 아군 책략 피해를 15% 강화한다',()=>{

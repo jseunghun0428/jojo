@@ -46,7 +46,13 @@
 .expedition-guide { max-width:820px; }.expedition-guide h2 { margin:24px 0 8px; }.expedition-guide p { line-height:1.8; color:#d3d4c8; }.expedition-guide button { margin-top:24px; }
 .troop-budget { display:flex; flex-wrap:wrap; gap:5px 20px; padding:12px 15px; margin-bottom:16px; border-left:3px solid #b19360; background:#333329; }
 .troop-budget strong { color:#f0d49b; }.troop-budget small { flex-basis:100%; }
-.troop-assignment { display:flex; align-items:center; gap:8px; margin:5px 0; color:#d1c7ad; font-size:.84rem; }
+.troop-assignment { display:grid; gap:6px; margin:5px 0; color:#d1c7ad; font-size:.84rem; }
+.troop-assignment-summary { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px; }
+.troop-assignment-summary strong { color:#f0d49b; }
+.troop-assignment-controls { display:flex; align-items:center; gap:4px; min-width:0; }
+.troop-assignment-controls input[type="range"] { flex:1; width:0; min-width:45px; accent-color:#b19360; cursor:pointer; }
+.troop-assignment-controls input[type="range"]:disabled { cursor:default; }
+.troop-assignment-controls button { flex:none; min-width:32px; padding:4px 6px; font-size:.78rem; }
 .recruit-shop { margin-top:16px; }
 @media(max-width:760px){.chapter-track{grid-template-columns:repeat(2,minmax(0,1fr))}.chapter-card:last-child{grid-column:1/-1}.expedition-nav{gap:8px;flex-wrap:wrap;padding-top:10px}.expedition-nav nav{order:3;width:100%;justify-content:space-between;min-height:38px}.expedition-brand{font-size:20px}.expedition-hero{background-position:62% center}.stage-index li{grid-template-columns:26px 1fr 1fr}.stage-index small{grid-column:2/-1;text-align:left}}
 .rank { display:inline-block; padding:1px 6px; margin-right:6px; border:1px solid currentColor; border-radius:4px; background:#191a1b; font:bold 14px Georgia,serif; }
@@ -54,19 +60,12 @@
 .rank-A { color:#d5acff; }
 .rank-B { color:#86ceff; }
 .rank-C { color:#d9d7cc; }
-.training-stock { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:8px; align-items:start; }
-.training-stock details { background:#292b23; border:1px solid #5b5746; padding:12px; }
-.training-stock summary { cursor:pointer; font-size:.88rem; }
-.training-stock b { float:right; color:#ffda8b; }
-.training-stock details p,.training p[role=status] { margin:12px 0; line-height:1.6; }
 .training p[role=status] { color:#ffda8b; }
 .training .camp-tabs { margin-bottom:12px; }
 .ability-editor { min-width: 0; margin: .7rem 0; }
 .ability-editor summary { cursor: pointer; font-weight: 600; }
 .ability-editor p, .ability-editor label { display: grid; gap: .35rem; margin: .7rem 0; }
 .ability-editor small { display: block; white-space: normal; line-height: 1.6; }
-.ability-editor fieldset { min-width: 0; border: 1px solid currentColor; padding: .7rem; margin: .7rem 0; }
-.ability-editor select { width: 100%; min-width: 0; max-width: 100%; }
 .lineup-row > .ability-editor { grid-column: 1 / -1; width: 100%; }
 .ability-status { display: grid; gap: .3rem; margin-top: .6rem; }
 .ability-status p { margin: 0; font-size: .85rem; line-height: 1.5; }

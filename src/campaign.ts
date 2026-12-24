@@ -13,9 +13,7 @@ import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops,
 import { studies, tiers, unlockedTier, studyCost, removeRetiredStudies, recruitCounts, recruitCost, type Study, type Research } from './research.ts'
 import type { SpoilCounts } from './expedition.ts'
 import { openingIds, suggestedIds, termsFor } from './seven-ranks.ts'
-import { canEquip, emptyStock, mergeAssaultTraits, retireRemovedArts, type Kind, type Stock } from './training.ts'
-import { assignedSkills, enemySlots, resolveSevenSlots, sevenOfficers, validSevenLoadout } from './seven-abilities.ts'
-import type { SevenLoadout } from './seven-abilities.ts'
+import { assignedSlots, sevenOfficers } from './seven-abilities.ts'
 import { beginSevenTurn, prepareSevenUnit } from './seven-combat.ts'
 
 export type CampaignGrowth = { level: number; xp: number }
@@ -67,9 +65,6 @@ export type Campaign = {
   researchTree?: boolean
   troopRulesVersion?: 2
   troopCapacityBase?: number
-  stock?: Stock
-  lastDraw?: { kind: Kind; ids: string[] }
-  abilityLoadouts?: Record<string, SevenLoadout>
   troopAssignments?: Record<string, number>
   troopLosses?: number
   spoils?: SpoilCounts
@@ -97,8 +92,6 @@ export type Campaign = {
 }
 
 export type Action =
-  | { type: 'draw'; kind: Kind; rolls: number[] }
-  | { type: 'abilityLoadout'; id: string; loadout: SevenLoadout }
   | { type: 'assignTroops'; id: string; count: number }
   | { type: 'research'; id: Study }
   | { type: 'recruitTroops'; count: number }
@@ -121,7 +114,7 @@ export function createCampaign(expedition = false): Campaign {
   return {
     phase: 'draft', progression: { ...initialProgression }, troopSizeVersion: 1, stage: 1, roster: [], captain: null, lineup: [], gold: 0,
     inventory: { salve: expedition ? 0 : 1, tonic: expedition ? 0 : 1 }, treasures: [], equipment: {},
-    ...(expedition && { researchTree: true, stock: emptyStock(), troopAssignments: {}, troopRulesVersion: 2, troopCapacityBase: DEFAULT_ASSIGNMENT }),
+    ...(expedition && { researchTree: true, troopAssignments: {}, troopRulesVersion: 2, troopCapacityBase: DEFAULT_ASSIGNMENT }),
     offers: { officers: [], treasures: [] }, battle: null,
   }
 }
@@ -183,14 +176,6 @@ function addToLineup(state: Campaign, id: string, data: CampaignData): Campaign 
 
 export function campaignReducer(state: Campaign, action: Action, data: CampaignData = webCampaign): Campaign {
   switch (action.type) {
-    case 'draw': return state
-    case 'abilityLoadout': {
-      if (!data.expedition || !state.roster.includes(action.id)
-        || !(state.phase === 'camp' || state.phase === 'draft' && state.draftConfirmed)
-        || !validSevenLoadout(officerById[action.id].name, action.loadout) || !canEquip(state, action.id, action.loadout)) return state
-      const loadout: SevenLoadout = { traits: [...action.loadout.traits], arts: [...action.loadout.arts] }
-      return { ...state, abilityLoadouts: { ...state.abilityLoadouts, [action.id]: loadout } }
-    }
     case 'reset':
       return createCampaign(data.expedition)
     case 'assignTroops': {
@@ -487,36 +472,14 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web', strict = fal
               delete unit.treasure
             }
           }
-          // Credit explicitly saved equipment once. Assigned default slots do not consume stock.
-          retireRemovedArts(save)
-          mergeAssaultTraits(save)
-          const migrateStock = !save.stock
-          save.stock ??= emptyStock()
-          for (const id of save.roster) {
-            const name = officerById[id]?.name
-            const slots = save.abilityLoadouts?.[id]
-            if (!slots) continue
-            if (!name || !validSevenLoadout(name, slots)) {
-              delete save.abilityLoadouts![id]
-              continue
-            }
-            const assigned = assignedSkills(name)
-            for (const kind of ['traits','arts'] as const) {
-              slots[kind].forEach((key, i) => {
-                if (!key) return
-                if (migrateStock) save.stock![kind][key] = (save.stock![kind][key] ?? 0) + 1
-                if (assigned[kind].includes(key)) slots[kind][i] = null
-              })
-            }
-          }
+          // Drop retired ability inventory and replacement slots from older saves.
+          for (const key of ['stock', 'lastDraw', 'abilityLoadouts']) Reflect.deleteProperty(save, key)
           if (save.battle) {
             for (const unit of save.battle.units) {
               if (!sevenOfficers[unit.name]) continue
               const existing = unit.seven
               const origin = unit.sevenOrigin
-              const resolved = unit.side === 'ally'
-                ? resolveSevenSlots(unit.name, save.stage, save.abilityLoadouts?.[unit.id])
-                : enemySlots(unit.name, save.stage)
+              const resolved = assignedSlots(unit.name, save.stage)
               prepareSevenUnit(unit, resolved)
               if (origin) unit.sevenOrigin = origin
               if (existing && Array.isArray(existing.effects)

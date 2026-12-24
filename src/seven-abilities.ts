@@ -139,6 +139,7 @@ export const passiveRules: Record<string, Passive> = {
 }
 
 export type SevenArt = {
+  category?: '전법' | '책략'; politicalHeal?: boolean
   name: string; cooldown: 1 | 2; range: number; target: 'enemy' | 'ally' | 'cell'; school?: 'physical' | 'strategy'
   power?: number; radius?: number; shape?: 'fan' | 'around' | 'chain'; maxTargets?: number; troop?: SevenClass
   effects?: Partial<Record<SevenEffectKind, number>>; selfEffects?: Partial<Record<SevenEffectKind, number>>
@@ -220,42 +221,42 @@ export const subTraits: Record<string, Passive & { name: string }> = {
   loneWolf: { name: '독행', description: '인접 아군이 없으면 물리·책략 피해 +15%.' },
 }
 export const subArts: Record<string, SevenArt> = {
-  strike: { ...templates.quick, name: '강격', troopRange: true, cooldown: 2, power: 120 },
-  convert: { ...templates.quick, name: '흡격', troopRange: true, cooldown: 2, power: 90, drain: 30 },
-  escort: { ...templates.protect, name: '호위', cooldown: 1, selfEffects: undefined },
-  thrust: { ...templates.thrust, name: '연격', troopRange: true, cooldown: 2, power: 60, hits: 2 },
-  lightning: { ...templates.strategy, name: '낙뢰', cooldown: 2, power: 60, radius: 1, extraHitChance: 60 },
-  fire: { ...templates.fire, name: '열화', power: 100, radius: 1 },
-  rock: { ...templates.strategy, name: '낙석', power: 75, radius: 1, effects: { confusion: 1 } },
-  water: { ...templates.strategy, name: '격류', power: 100, radius: 1, flood: true },
-  disrupt: { name: '교란', cooldown: 2, range: 2, target: 'enemy', effects: { confusion: 1 } },
-  heal: { ...templates.heal, name: '치료', heal: 8, cleanse: false },
-  calm: { ...templates.cleanse, name: '진정', effects: undefined },
-  inspire: { ...templates.morale, name: '고무' },
-  defend: { ...templates.defend, name: '견수', effects: { guard: 15 } },
-  encourage: { ...templates.buff, name: '분발', effects: { attack: 15 } },
-  extinguish: { name: '소화', cooldown: 1, range: 2, target: 'cell', extinguish: true },
-  shieldWall: { ...templates.defendArea, name: '방패진', troop: 'shield' },
-  sweep: { ...templates.sweep, name: '횡격', power: 60, troop: 'spear' },
-  spearWall: { ...templates.defend, name: '창벽', range: 0, troop: 'spear', effects: { guard: 15, counter: 20 } },
-  charge: { ...templates.quick, name: '돌격', power: 110, troop: 'cavalry' },
-  breakthrough: { ...templates.through, name: '돌파', range: 1, maxTargets: 1, power: 75, troop: 'cavalry' },
-  mountedShot: { ...templates.shoot, name: '가사', range: 2, cooldown: 2, power: 90, troop: 'cavalry' },
-  longShot: { ...templates.longShot, name: '원사', cooldown: 1, power: 95, pierce: undefined, troop: 'crossbow' },
-  fireArrow: { ...templates.shoot, name: '화시', cooldown: 2, troop: 'crossbow', power: 50, strategyPower: 50, igniteChance: 40 },
-  volley: { ...templates.volley, name: '난사', power: 45, maxTargets: 7, troop: 'crossbow' },
-  sealStrike: { ...templates.strike, name: '봉격', troopRange: true, power: 80, effects: { noCounter: 1 } },
-  sealStrategy: { name: '봉책', cooldown: 2, range: 2, target: 'enemy', effects: { silence: 1 }, statusChance: true },
-  intimidate: { name: '위압', cooldown: 2, range: 2, target: 'enemy', effects: { attack: -15 }, statusChance: true },
-  advise: { name: '조언', cooldown: 2, range: 2, target: 'ally', effects: { strategyDamage: 15 } },
-  shieldPin: { ...templates.pin, name: '쇄진', power: 75, troop: 'shield' },
-  shieldRescue: { ...templates.rescue, name: '구원', range: 2, effects: { guard: 10 }, selfEffects: { guard: 10 }, troop: 'shield' },
-  spearBreak: { ...templates.strike, name: '관창', power: 85, effects: { defense: -15 }, troop: 'spear' },
-  spearSlow: { ...templates.strike, name: '견제', power: 70, effects: { move: -1 }, troop: 'spear' },
-  cavalryRush: { ...templates.strike, name: '쇄도', power: 85, movingPower: 125, troop: 'cavalry' },
-  cavalryRetreat: { name: '이탈', cooldown: 2, range: 2, target: 'cell', movement: 'retreatSafe', troop: 'cavalry' },
-  piercingShot: { ...templates.shoot, name: '관사', cooldown: 2, power: 85, linePower: 60, maxTargets: 2, troop: 'crossbow' },
-  markShot: { ...templates.shoot, name: '표사', cooldown: 2, power: 70, effects: { mark: 10 }, troop: 'crossbow' },
+  strike: { category: '전법', ...templates.quick, name: '강격', troopRange: true, cooldown: 2, power: 120 },
+  convert: { category: '전법', ...templates.quick, name: '흡격', troopRange: true, cooldown: 2, power: 90, drain: 30 },
+  escort: { category: '전법', ...templates.protect, name: '호위', cooldown: 2, selfEffects: undefined },
+  thrust: { category: '전법', ...templates.thrust, name: '연격', troopRange: true, cooldown: 2, power: 60, hits: 2 },
+  lightning: { category: '책략', ...templates.strategy, name: '낙뢰', cooldown: 2, power: 60, radius: 1, extraHitChance: 60 },
+  fire: { category: '책략', ...templates.fire, name: '열화', power: 100, radius: 1 },
+  rock: { category: '책략', ...templates.strategy, name: '낙석', power: 75, radius: 1, effects: { confusion: 1 } },
+  water: { category: '책략', ...templates.strategy, name: '격류', power: 100, radius: 1, flood: true },
+  disrupt: { category: '책략', name: '교란', cooldown: 2, range: 2, target: 'enemy', effects: { confusion: 1 } },
+  heal: { category: '책략', ...templates.heal, name: '보급', heal: 0.1, politicalHeal: true, cleanse: false },
+  calm: { category: '책략', ...templates.cleanse, cooldown: 2, name: '진정', effects: undefined },
+  inspire: { category: '책략', ...templates.morale, name: '고무' },
+  defend: { category: '전법', ...templates.defend, name: '견수', effects: { guard: 15 } },
+  encourage: { category: '전법', ...templates.buff, name: '분발', effects: { attack: 15 } },
+  extinguish: { category: '책략', name: '소화', cooldown: 2, range: 2, target: 'cell', extinguish: true },
+  shieldWall: { category: '전법', ...templates.defendArea, name: '방패진', troop: 'shield' },
+  sweep: { category: '전법', ...templates.sweep, name: '횡격', power: 60, troop: 'spear' },
+  spearWall: { category: '전법', ...templates.defend, name: '창벽', range: 0, troop: 'spear', effects: { guard: 15, counter: 20 } },
+  charge: { category: '전법', ...templates.quick, cooldown: 2, name: '돌격', power: 110, troop: 'cavalry' },
+  breakthrough: { category: '전법', ...templates.through, name: '돌파', range: 1, maxTargets: 1, power: 75, troop: 'cavalry' },
+  mountedShot: { category: '전법', ...templates.shoot, name: '가사', range: 2, cooldown: 2, power: 90, troop: 'cavalry' },
+  longShot: { category: '전법', ...templates.longShot, name: '원사', cooldown: 2, power: 95, pierce: undefined, troop: 'crossbow' },
+  fireArrow: { category: '전법', ...templates.shoot, name: '화시', cooldown: 2, troop: 'crossbow', power: 50, strategyPower: 50, igniteChance: 40 },
+  volley: { category: '전법', ...templates.volley, name: '난사', power: 45, maxTargets: 7, troop: 'crossbow' },
+  sealStrike: { category: '전법', ...templates.strike, name: '봉격', troopRange: true, power: 80, effects: { noCounter: 1 } },
+  sealStrategy: { category: '책략', name: '봉책', cooldown: 2, range: 2, target: 'enemy', effects: { silence: 1 }, statusChance: true },
+  intimidate: { category: '책략', name: '위압', cooldown: 2, range: 2, target: 'enemy', effects: { attack: -15 }, statusChance: true },
+  advise: { category: '책략', name: '조언', cooldown: 2, range: 2, target: 'ally', effects: { strategyDamage: 15 } },
+  shieldPin: { category: '전법', ...templates.pin, name: '쇄진', power: 75, troop: 'shield' },
+  shieldRescue: { category: '전법', ...templates.rescue, name: '구원', range: 2, effects: { guard: 10 }, selfEffects: { guard: 10 }, troop: 'shield' },
+  spearBreak: { category: '전법', ...templates.strike, name: '관창', power: 85, effects: { defense: -15 }, troop: 'spear' },
+  spearSlow: { category: '전법', ...templates.strike, name: '견제', power: 70, effects: { move: -1 }, troop: 'spear' },
+  cavalryRush: { category: '전법', ...templates.strike, name: '쇄도', power: 85, movingPower: 125, troop: 'cavalry' },
+  cavalryRetreat: { category: '전법', name: '이탈', cooldown: 2, range: 2, target: 'cell', movement: 'retreatSafe', troop: 'cavalry' },
+  piercingShot: { category: '전법', ...templates.shoot, name: '관사', cooldown: 2, power: 85, linePower: 60, maxTargets: 2, troop: 'crossbow' },
+  markShot: { category: '전법', ...templates.shoot, name: '표사', cooldown: 2, power: 70, effects: { mark: 10 }, troop: 'crossbow' },
 }
 
 export type SevenOfficer = { troop: SevenClass; trait: { name: string; rule: string }; art: SevenArt; stats?: readonly number[] }
@@ -665,19 +666,6 @@ export function assignedSlots(name: string, _stage: number): SevenLoadout {
     arts: [assigned.arts[1], assigned.arts[2]],
   }
 }
-export function resolveSevenSlots(name: string, stage: number, overrides?: SevenLoadout): SevenLoadout {
-  const slots = assignedSlots(name, stage), reserved = assignedSkills(name)
-  for (const kind of ['traits','arts'] as const) {
-    for (let slot = 0; slot < slots[kind].length; slot++) {
-      const id = overrides?.[kind]?.[slot]
-      if (!id || reserved[kind].includes(id) || slots[kind].includes(id)) continue
-      const candidate = emptySlots()
-      candidate[kind][slot] = id
-      if (validSevenLoadout(name, candidate)) slots[kind][slot] = id
-    }
-  }
-  return slots
-}
 export function enemySlots(name: string, stage: number): SevenLoadout {
   return assignedSlots(name, stage)
 }
@@ -718,6 +706,9 @@ export function sevenArtKind(art: SevenArt): typeof sevenArtKinds[number] {
   if (effects?.guard || effects?.protect || (effects?.defense && !effects.attack)) return '방어'
   return '보조'
 }
+export function sevenArtCategory(art: SevenArt): '전법' | '책략' {
+  return art.category ?? (sevenArtKind(art) === '책략' ? '책략' : '전법')
+}
 export function sevenArtDescription(art: SevenArt) {
   const text: string[] = []
   if (art.power) text.push(`${art.school === 'strategy' ? '책략' : '물리'} ${art.power}%${art.hits ? ` ×${art.hits}` : ''}`)
@@ -729,14 +720,14 @@ export function sevenArtDescription(art: SevenArt) {
   else if (art.linePower) text.push(`직선 뒤의 적 추가 물리 ${art.linePower}%`)
   else if (art.radius || art.extinguish) text.push(`범위 ${(art.extinguish ? 1 : art.radius!) + 1}hex`)
   if (art.maxTargets && art.maxTargets > 1) text.push(`최대 ${art.maxTargets}부대`)
-  if (art.drain) text.push(`대상 실제 피해의 ${art.drain}% 병력 흡수 · 누적 회복 상한 20%`)
-  if (art.heal) text.push(`출전 병력 ${art.heal}% 회복 · 누적 상한 20%`)
+  if (art.drain) text.push(`대상 실제 피해의 ${art.drain}% 병력 흡수 · 최초 출전 병력까지 회복`)
+  if (art.heal) text.push(art.politicalHeal ? `출전 병력의 시전자 정치 × ${art.heal}% 회복 · 최초 출전 병력까지` : `출전 병력 ${art.heal}% 회복 · 누적 상한 20%`)
   const labels: Record<SevenEffectKind, string> = { attack: '물리 공격력', defense: '물리 방어력', guard: '피해 감소', move: '이동력', pin: '저지', immune: '저지 면역', counter: '반격 피해', confusion: '혼란', noCounter: '봉쇄', mark: '표식', link: '연결 피해', protect: '피해 대신 부담', strategyDamage: '책략 피해', silence: '봉책' }
   for (const [key, value] of Object.entries(art.effects ?? {})) {
     if (key === 'confusion') text.push(art.power ? '[혼란] 30% + 지력 차이 × 0.5%p' : '[혼란] 지력 차에 따라 10~90% · 다음 행동 2회 불가 · 반격 불가 · 방어력 -10%')
     else if (key === 'pin') text.push('[저지] 이동 불가')
     else if (key === 'noCounter') text.push('[봉쇄] 반격 불가')
-    else if (key === 'silence') text.push('[봉책] 책략 전법 사용 불가')
+    else if (key === 'silence') text.push('[봉책] 책략 사용 불가')
     else if (key === 'mark') text.push(`[표식] 부여자 외 아군의 직접 피해 +${value}%`)
     else if (key === 'immune') text.push('저지 면역')
     else {

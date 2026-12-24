@@ -28,9 +28,8 @@ import { ExpeditionTitle } from './ExpeditionTitle.tsx'
 import { EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, expeditionCampaign, isLateRegularStage, enemyResearchFor, TROOP_LIMIT, troopBudget, troopCapacity } from './expedition.ts'
 import { studies, studyIds, tiers, unlockedTier, studyCost, recruitCounts, recruitCost } from './research.ts'
 import { openingIds, termsFor, gradeOf } from './seven-ranks.ts'
-import { available, pools } from './training.ts'
-import { moraleBand, assignedSkills, baseSkills, emptySlots, resolveSevenSlots, sevenArtDescription, sevenArtKind, sevenArtKinds, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
-import type { SevenClass, SevenLoadout } from './seven-abilities.ts'
+import { moraleBand, assignedSkills, baseSkills, sevenArtDescription, sevenArtCategory, sevenArts, sevenClasses, sevenOfficers, subArts, subTraits } from './seven-abilities.ts'
+import type { SevenClass } from './seven-abilities.ts'
 import { lateBattleFactors, lateBattleMultiplier, lateBattleStart, sevenArtArea, sevenArtPreview, sevenArtTargets, sevenEffect } from './seven-combat.ts'
 
 type ScreenProps = { state: Campaign; dispatch: Dispatch<Action>; data: CampaignData }
@@ -105,53 +104,18 @@ function Draft({ state, dispatch, data }: ScreenProps) {
   </section>
 }
 
-function SevenAbilityEditor({ id, state, dispatch }: Pick<ScreenProps, 'state' | 'dispatch'> & { id: string }) {
-  const name = officerById[id].name, officer = sevenOfficers[name]
-  const base = baseSkills(name)
+function SevenAbilityDetails({ name }: { name: string }) {
   const assigned = assignedSkills(name)
-  const loadout = state.abilityLoadouts?.[id] ?? emptySlots()
-  const effective = resolveSevenSlots(name, state.stage, loadout)
-  const change = (kind: keyof SevenLoadout, slot: number, value: string) => {
-    const next: SevenLoadout = { traits: [...loadout.traits], arts: [...loadout.arts] }
-    next[kind][slot] = value || null
-    dispatch({ type: 'abilityLoadout', id, loadout: next })
-  }
   return <details className="ability-editor">
-    <summary>특기·전법 편성 · {base.trait.name} / {base.art.name}</summary>
-    <p><strong>특기 1 · {base.traitId ? "공용 고정" : "미배정"} · {base.trait.name}</strong><small>{base.trait.description}</small></p>
-    <p><strong>전법 1 · 공용 고정 · {base.art.name}</strong><small>{sevenArtDescription(base.art)}</small></p>
-    <small>특기와 전법은 첫 전장부터 각각 3개를 사용합니다. 이전에 획득한 능력은 추가 칸에 장착하거나 기본 능력으로 복구할 수 있습니다.</small>
-    {(['traits', 'arts'] as const).map(kind => {
-      const label = kind === 'traits' ? '특기' : '전법'
-      const items = kind === 'traits' ? subTraits : subArts
-      const description = (key: string) => kind === 'traits' ? subTraits[key].description : sevenArtDescription(subArts[key])
-      return <fieldset key={kind}><legend>추가 {label} · 2개</legend>
-        {loadout[kind].map((selected, slot) => {
-          const defaultId = assigned[kind][slot + 1]
-          const active = effective[kind][slot]
-          return <label key={slot}>{label} {slot + 2}
-              <select aria-label={`${name} 추가 ${label} ${slot + 2}`} value={selected ?? ''}
-                onChange={event => change(kind, slot, event.target.value)}>
-                <option value="">기본 · {items[defaultId].name}</option>
-                {Object.entries(items).filter(([key, item]) =>
-                  !assigned[kind].includes(key) &&
-                  (key === selected || available(state,kind,key) > 0) &&
-                  (!('troop' in item) || !item.troop || item.troop === officer.troop))
-                  .map(([key, item]) => <option key={key} value={key} disabled={loadout[kind].some((value, index) => index !== slot && value === key)}>
-                    {kind==='arts' && `[${sevenArtKind(subArts[key])}] `}{item.name}{'cooldown' in item ? ` · ${item.cooldown - 1}턴` : ''}{'troop' in item && item.troop ? ` · ${sevenClasses[item.troop as SevenClass].name}` : ''}
-                  </option>)}
-              </select>
-              <small>{active && description(active)}</small>
-          </label>
-        })}
-      </fieldset>
-    })}
+    <summary>기본 특기·전법·책략</summary>
+    {assigned.traits.map((id, index) => <p key={id}><strong>특기 {index + 1} · {subTraits[id].name}</strong><small>{subTraits[id].description}</small></p>)}
+    {assigned.arts.map((id, index) => <p key={id}><strong>{sevenArtCategory(subArts[id])} {index + 1} · {subArts[id].name}</strong><small>{sevenArtDescription(subArts[id])}</small></p>)}
   </details>
 }
 
 function TroopClassSelect({ id, state, dispatch, data }: ScreenProps & { id: string }) {
   const officer = officerById[id]
-  if (data.expedition) return <><small>고정 병종 · {sevenClasses[sevenOfficers[officer.name].troop].name}</small><SevenAbilityEditor {...{ id, state, dispatch }} /></>
+  if (data.expedition) return <><small>고정 병종 · {sevenClasses[sevenOfficers[officer.name].troop].name}</small><SevenAbilityDetails name={officer.name} /></>
   const deployment = resolveDeployment(officer.role, data.officers[id]?.classId, state.troopClasses?.[id], state.loadouts?.[id])
   const selected = data.source === 'jo' ? deployment.troopClass : state.troopClasses?.[id] ?? troopClassFor(officer.role, data.officers[id]?.classId)
   const loadout = deployment.loadout ?? {}
@@ -187,18 +151,31 @@ function TroopClassSelect({ id, state, dispatch, data }: ScreenProps & { id: str
 }
 
 function TroopAssignment({ id, state, dispatch }: Pick<ScreenProps, 'state' | 'dispatch'> & { id: string }) {
-  const limit = assignmentLimit(state, id)
   const current = assignedTroops(state, id)
-  const choices = new Set(Array.from({ length: Math.floor(limit / TROOP_STEP) }, (_, index) => (index + 1) * TROOP_STEP))
-  choices.add(current)
-  return <label className="troop-assignment">배치 병력
-    <small>최대 {troopCapacity(state).toLocaleString('ko-KR')}명</small>
-    <select aria-label={officerById[id].name + ' 배치 병력'} value={assignedTroops(state, id)}
-      onChange={event => dispatch({ type: 'assignTroops', id, count: Number(event.target.value) })}>
-      {[...choices].sort((a, b) => a - b).map(count =>
-        <option key={count} value={count} disabled={count === 0}>{count.toLocaleString('ko-KR')}명</option>)}
-    </select>
-  </label>
+  const max = Math.max(0, Math.floor(assignmentLimit(state, id) / TROOP_STEP) * TROOP_STEP)
+  const min = max >= TROOP_STEP ? TROOP_STEP : 0
+  const name = officerById[id].name
+  const setCount = (count: number) => {
+    const next = Math.min(max, Math.max(min, count))
+    if (next > 0 && next !== current) dispatch({ type: 'assignTroops', id, count: next })
+  }
+  return <div className="troop-assignment">
+    <div className="troop-assignment-summary">
+      <label htmlFor={'troop-' + id}>배치 병력</label>
+      <strong>{current.toLocaleString('ko-KR')}명</strong>
+      <small>최대 {max.toLocaleString('ko-KR')}명</small>
+    </div>
+    <div className="troop-assignment-controls">
+      <button type="button" aria-label={name + ' 최소 병력 배치'} disabled={!max || current === min} onClick={() => setCount(min)}>MIN</button>
+      <button type="button" aria-label={name + ' 병력 100명 감소'} disabled={current <= min} onClick={() => setCount(current - TROOP_STEP)}>◀</button>
+      <input id={'troop-' + id} type="range" min={current === 0 ? 0 : min} max={max} step={TROOP_STEP}
+        value={current} disabled={max <= (current === 0 ? 0 : min)}
+        aria-label={name + ' 배치 병력'} aria-valuetext={current.toLocaleString('ko-KR') + '명'}
+        onChange={event => setCount(Number(event.target.value))} />
+      <button type="button" aria-label={name + ' 병력 100명 증가'} disabled={current >= max} onClick={() => setCount(current + TROOP_STEP)}>▶</button>
+      <button type="button" aria-label={name + ' 최대 병력 배치'} disabled={current >= max} onClick={() => setCount(max)}>MAX</button>
+    </div>
+  </div>
 }
 
 function FirstBattleLobby({ state, dispatch, data }: ScreenProps) {
@@ -257,7 +234,7 @@ function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch }: {
     <p className="unit-stats">이동 {movementLimit(unit)} · 사거리 {attackRangeLabel(unit, grid)}</p>
     {unit.seven && unit.seven.effects.length > 0 && <p className="unit-stats seven-effects">
       {unit.seven.effects.map((effect, index) => {
-        const label = ({ attack: effect.value < 0 ? '동요 (물리 공격)' : '공격', defense: effect.value < 0 ? '방어약화 (물리 방어)' : '방어', guard: '피해 감소', move: effect.value < 0 ? '둔화 (이동력)' : '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', confusion: '혼란 (행동·반격 불가, 방어력 -10%)', noCounter: '봉쇄 (반격 불가)', mark: '표식 (다른 아군의 피해)', link: '연결', protect: '호위', strategyDamage: '책략 피해', silence: '봉책 (책략 전법 불가)' }[effect.kind])
+        const label = ({ attack: effect.value < 0 ? '동요 (물리 공격)' : '공격', defense: effect.value < 0 ? '방어약화 (물리 방어)' : '방어', guard: '피해 감소', move: effect.value < 0 ? '둔화 (이동력)' : '이동', pin: '저지', immune: '저지 면역', counter: '반격 강화', confusion: '혼란 (행동·반격 불가, 방어력 -10%)', noCounter: '봉쇄 (반격 불가)', mark: '표식 (다른 아군의 피해)', link: '연결', protect: '호위', strategyDamage: '책략 피해', silence: '봉책 (책략 사용 불가)' }[effect.kind])
         const amount = ['pin','immune','confusion','noCounter','silence'].includes(effect.kind) ? ''
           : ` ${effect.value > 0 ? '+' : ''}${effect.value}${effect.kind === 'move' ? '칸' : '%'}`
         return <span key={index}>{label}{amount} · {effect.until - unit.seven!.turn >= 2 ? '다음 2턴 동안' : effect.until > unit.seven!.turn ? '다음 행동까지' : '이번 행동까지'}</span>
@@ -272,11 +249,11 @@ function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch }: {
       const panel = details.closest('.battle-status')
       if (panel && details.open) panel.scrollTop += details.getBoundingClientRect().top - panel.getBoundingClientRect().top
     }}>
-      <summary>특기·전법 상세 · {sevenArts(unit.name, unit.seven).map(({ id, art }) => `${art.name} ${unit.seven!.cooldowns[id] || '준비'}`).join(' / ')}</summary>
+      <summary>특기·전법·책략 상세 · {sevenArts(unit.name, unit.seven).map(({ id, art }) => `${art.name} ${unit.seven!.cooldowns[id] || '준비'}`).join(' / ')}</summary>
       {unit.seven.ranked ? <p><Rank name={unit.name} />특기 1 · {baseSkills(unit.name).trait.name}<small>{baseSkills(unit.name).trait.description}</small></p>
         : <p>특기 1 · 없음</p>}
       {unit.seven.loadout.traits.map((id, slot) => <p key={slot}>특기 {slot + 2} · {id ? subTraits[id].name : '없음'}{id && <small>{subTraits[id].description}</small>}</p>)}
-      {sevenArts(unit.name, unit.seven).map(({ id, art }, index) => <p key={id}>{unit.seven!.ranked && `전법 ${index + 1} · `}{art.name} · {(unit.seven!.cooldowns[id] ?? 0) > 0 ? `남은 ${unit.seven!.cooldowns[id]}턴` : '사용 가능'}<small>{sevenArtDescription(art)}</small></p>)}
+      {sevenArts(unit.name, unit.seven).map(({ id, art }, index) => <p key={id}>{unit.seven!.ranked && `${sevenArtCategory(art)} ${index + 1} · `}{art.name} · {(unit.seven!.cooldowns[id] ?? 0) > 0 ? `남은 ${unit.seven!.cooldowns[id]}턴` : '사용 가능'}<small>{sevenArtDescription(art)}</small></p>)}
       {unit.side === 'enemy' && enemyResearch && <p>적군 연구 · {researchSummary(enemyResearch)}</p>}
       <p>전투 중 회복 {unit.seven.healed}/{Math.floor(unit.hp * .2)}명</p>
 
@@ -284,7 +261,7 @@ function UnitDetails({ battle, unit, map, terrainNames, grid, enemyResearch }: {
   </div>
 }
 
-type CommandMode = 'attack' | 'tactics' | 'extinguish' | 'items' | 'warArts' | null
+type CommandMode = 'attack' | 'tactics' | 'extinguish' | 'items' | 'warArts' | 'sevenTactics' | 'sevenStrategies' | null
 
 function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { trialStage?: Stage }) {
   const resolved = state.battle!
@@ -382,7 +359,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
   const tactics = learnedArts.filter(({ id }) => 'tactic' in warArts[id])
   const combatArts = learnedArts.filter(({ id }) => !('tactic' in warArts[id]))
   const platformArt = selectedArt && 'platform' in warArts[selectedArt]
-  const highlightedArt = selectedSeven ?? (!mode ? previewArt : null)
+  const highlightedArt = selectedSeven ?? (!mode || mode === 'sevenTactics' || mode === 'sevenStrategies' ? previewArt : null)
   const sevenRange = active && highlightedArt ? new Set(sevenArtTargets(battle, active, highlightedArt).map(key)) : null
   const artRange = sevenRange ?? (active && selectedArt ? new Set(warArtCells(battle, active, selectedArt)
     .filter((point) => !platformArt || deploymentPreviews(battle, active, selectedArt, point).length > 0).map(key)) : null
@@ -473,7 +450,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
       setSelectedSeven(null); setPreviewArt(null); setMode(null)
       return
     }
-    if (selectedSeven) { setCommandFeedback('전법을 사용할 수 있는 칸을 선택하세요.'); return }
+    if (selectedSeven) { setCommandFeedback('기술을 사용할 수 있는 칸을 선택하세요.'); return }
     if (mode === 'extinguish') {
       if (active && range.has(key(point))) {
         playAction({ type: 'extinguish', unit: active.id, target: point })
@@ -536,7 +513,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
     detailUnit.done && '행동 완료',
   ].filter((status): status is string => typeof status === 'string') : []
   const artRows = actor?.seven ? sevenArts(actor.name, actor.seven) : []
-  const artSlots = actor?.seven?.ranked ? [artRows[0], ...actor.seven.loadout.arts.map(id => artRows.find(row => row.id === id))] : artRows
+  const sevenMenu = mode === 'sevenTactics' ? '전법' : mode === 'sevenStrategies' ? '책략' : null
   const artDescription = artRows.find(row => row.id === (selectedSeven ?? previewArt))?.art
   const hasForecast = !!forecast || sevenPreview.length > 0 || !!support || deploymentForecast.length > 0 || troopArt.length > 0 || strategy.length > 0
   const selectedCellValid = !!(selectedSeven && tile && sevenRange?.has(key(tile)))
@@ -661,6 +638,19 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
                 onClick={() => { setMode(mode === 'extinguish' ? 'tactics' : mode); setSelectedArt(id) }}>{warArts[id].name}{id !== 'calm' && ` Lv.${level}`} · 기력 {warArtEnergyCost(id)}</button>)}
               {(mode === 'tactics' || mode === 'extinguish') && <button disabled={!burningTargets.length} aria-pressed={mode === 'extinguish'} onClick={() => { setSelectedArt(null); setMode('extinguish') }}>소화 · 기력 {TACTIC_ENERGY_COST} · 성공률 {extinguishChance(active)}%</button>}
               <button onClick={cancel}>{targeting ? '명령 취소' : '돌아가기'}</button>
+            </> : actor?.seven && sevenMenu ? <>
+              {artRows.map((row, index) => {
+                if (sevenArtCategory(row.art) !== sevenMenu) return null
+                const {id, art} = row
+                const remaining = actor.seven!.cooldowns[id] ?? 0
+                const reason = remaining > 0 ? `${remaining}턴 대기` : !active ? '대기 중' : !active.moved ? '이동 후' : active.confusedUntil !== undefined || sevenEffect(active,'confusion') ? '혼란' : sevenEffect(active,'silence') && sevenArtCategory(art) === '책략' ? '봉책' : !sevenArtTargets(battle, active, id).length ? '대상 없음' : null
+                return <button key={id} className={index === 0 ? 'signature' : ''} title={sevenArtDescription(art)} aria-disabled={!!reason} aria-pressed={selectedSeven === id}
+                  onMouseEnter={() => setPreviewArt(id)} onMouseLeave={() => setPreviewArt(null)} onFocus={() => setPreviewArt(id)} onBlur={() => setPreviewArt(null)}
+                  onClick={() => { if (reason) { setCommandFeedback(reason); setPreviewArt(id); return }; setCommandFeedback(''); setPreviewArt(null); setSelectedSeven(id) }}>
+                  {index === 0 ? '✦' : '◆'} {art.name}<small className="command-state">{reason ?? '사용 가능'}</small>
+                </button>
+              })}
+              <button onClick={cancel}>{selectedSeven ? '명령 취소' : '돌아가기'}</button>
             </> : active && mode === 'items' ? <>
               {ownedItems.length === 0 && <span className="field-menu-note">보유 도구 없음</span>}
               {ownedItems.map((id) => <button key={id} title={items[id].detail}
@@ -670,17 +660,10 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
             </> : <>
               <button disabled={!active || active.moved} onClick={() => { if (active) playAction({type:'move', unit:active.id, to:{x:active.x,y:active.y}}) }}>제자리 행동</button>
               <button disabled={!active?.moved || !attacks.length} aria-pressed={mode === 'attack'} onClick={() => { setSelectedSeven(null); setPreviewArt(null); setCommandFeedback(''); setMode('attack') }}>⚔ 공격 <small className="command-state">{!active?.moved ? '이동 후' : !attacks.length ? '대상 없음' : '가능'}</small></button>
-              {actor?.seven ? artSlots.map((row, index) => {
-                if (!row) return <button key={`slot-${index}`} disabled>전법 {index + 1}<small className="command-state">미장착</small></button>
-                const {id, art} = row
-                const remaining = actor.seven!.cooldowns[id] ?? 0
-                const reason = remaining > 0 ? `${remaining}턴 대기` : !active ? '대기 중' : !active.moved ? '이동 후' : active.confusedUntil !== undefined || sevenEffect(active,'confusion') ? '혼란' : sevenEffect(active,'silence') && sevenArtKind(art) === '책략' ? '봉책' : !sevenArtTargets(battle, active, id).length ? '대상 없음' : null
-                return <button key={id} className={index === 0 ? 'signature' : ''} title={sevenArtDescription(art)} aria-disabled={!!reason} aria-pressed={selectedSeven === id}
-                  onMouseEnter={() => setPreviewArt(id)} onMouseLeave={() => setPreviewArt(null)} onFocus={() => setPreviewArt(id)} onBlur={() => setPreviewArt(null)}
-                  onClick={() => { if (reason) { setCommandFeedback(reason); setPreviewArt(id); return }; setCommandFeedback(''); setPreviewArt(null); setMode(null); setSelectedSeven(id) }}>
-                  {index === 0 ? '✦' : '◆'} {art.name}<small className="command-state">{reason ?? '사용 가능'}</small>
-                </button>
-              }) : <button disabled={!active?.moved || !combatArts.length || active.confusedUntil !== undefined} onClick={() => { setSelectedArt(null); setSelectedSeven(null); setPreviewArt(null); setMode('warArts') }}>전법</button>}
+              {actor?.seven ? (['전법', '책략'] as const).map(category => <button key={category}
+                disabled={!active?.moved || !artRows.some(row => sevenArtCategory(row.art) === category)}
+                onClick={() => { setSelectedArt(null); setSelectedSeven(null); setPreviewArt(null); setCommandFeedback(''); setMode(category === '전법' ? 'sevenTactics' : 'sevenStrategies') }}>{category}</button>)
+                : <button disabled={!active?.moved || !combatArts.length || active.confusedUntil !== undefined} onClick={() => { setSelectedArt(null); setSelectedSeven(null); setPreviewArt(null); setMode('warArts') }}>전법</button>}
               {!actor?.seven && <button disabled={!active?.moved || active.confusedUntil !== undefined} onClick={() => { setSelectedArt(null); setSelectedSeven(null); setPreviewArt(null); setMode('tactics') }}>책략</button>}
               {!data.expedition && <button disabled={!active?.moved} onClick={() => { setSelectedArt(null); setSelectedSeven(null); setPreviewArt(null); setMode('items') }}>도구</button>}
               <button disabled={!active?.moved} onClick={() => { if (active) { dispatch({type:'battle', action:{type:'wait',unit:active.id}}); choose('') } }}>{actor?.seven ? '대기 (사기 +5)' : '대기'}</button>
@@ -695,7 +678,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
         {!data.expedition && <span>목표 · {objective}</span>}
         <div className="hud-prediction-list" aria-live="polite">
           {forecast && target && <><span>{active?.name} → {target.name}</span><span>예상 피해 {forecast.damage} · 명중 {forecast.hit}%</span><span>대상 병력 {target.currentHP} → {forecast.targetRemaining}</span>{forecast.counter ? <span>예상 반격 {forecast.counterDamage ?? '가능'}{forecast.attackerRemaining !== undefined && ` · 아군 병력 ${active?.currentHP} → ${forecast.attackerRemaining}`}</span> : <span>반격 없음</span>}</>}
-          {sevenPreview.map(({target, damage, perHit, chance}) => <span key={target.id}>{target.name}{damage > 0 ? ` · ${perHit ? '첫 타격' : '예상'} 피해 ${damage}` : chance === undefined ? ' · 지원/약화 대상' : ''}{chance !== undefined && ` · ${statusChanceName} 성공률 ${chance}%`}</span>)}
+          {sevenPreview.map(({target, damage, perHit, chance, targetRecovery}) => <span key={target.id}>{target.name}{damage > 0 ? ` · ${perHit ? '첫 타격' : '예상'} 피해 ${damage}` : targetRecovery !== undefined ? ` · 예상 회복 ${targetRecovery}` : chance === undefined ? ' · 지원/약화 대상' : ''}{chance !== undefined && ` · ${statusChanceName} 성공률 ${chance}%`}</span>)}
           {sourceRecovery !== undefined && <span>시전자 예상 회복 {sourceRecovery}</span>}
           {support && target && 'energy' in support && <span>{target.name} · 기력 {support.energy! > 0 ? '+' : ''}{support.energy}</span>}
           {support && target && 'hp' in support && <span>{target.name} · 병력 +{support.hp}</span>}
@@ -703,7 +686,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
           {deploymentForecast.map(({ foe, damage, pin }) => <span key={foe.id}>{foe.name} · 피해 {damage}{pin !== undefined && ' · 저지 ' + pin + '%'}</span>)}
           {troopArt.map(({ foe, damage, hits }) => <span key={foe.id}>{foe.name} · 피해 {damage}{hits > 1 && ` × ${hits}타`}</span>)}
           {strategy.map(({ foe, damage, confusion }) => <span key={foe.id}>{foe.name} · 피해 {damage}{confusion !== undefined && ` · 혼란 ${confusion}%`}</span>)}
-          {!hasForecast && <span>{selectedCellValid ? `${artDescription?.name} 사용 가능` : targeting ? '범위 안의 대상을 선택하세요.' : '공격·전법 선택 후 예측 표시'}</span>}
+          {!hasForecast && <span>{selectedCellValid ? `${artDescription?.name} 사용 가능` : targeting ? '범위 안의 대상을 선택하세요.' : '공격·전법·책략 선택 후 예측 표시'}</span>}
         </div>
         <div className="terrain-status"><span>지형 {terrainName ?? '—'}{tileBurning && ' · 화계'}{tile && battle.flooded?.some(p=>key(p)===key(tile)) && ' · 수상 (공격력 -15%)'}</span>{terrainName && <span>{moveCost === null ? '통과 불가' : `이동 비용 ${moveCost}`}</span>}</div>
       </aside>
@@ -765,38 +748,12 @@ function Rank({name}: {name:string}) {
   return <b className={'rank rank-' + rank}>{rank}</b>
 }
 
-function AbilityStock({state}: Pick<ScreenProps,'state'>) {
-  const [kind,setKind] = useState<'traits'|'arts'>('traits')
-  const [category,setCategory] = useState<string>('전체')
-  const entries = Object.entries(pools[kind]).filter(([id]) => (state.stock?.[kind][id] ?? 0) > 0)
-  return <section className="military-research training">
-    <h3>보관함 · 사용 가능 / 총 보유</h3>
-    <div className="camp-tabs">{(['traits','arts'] as const).map(k =>
-      <button key={k} aria-pressed={kind===k} onClick={()=>{setKind(k);setCategory('전체')}}>{k==='traits'?'특기':'전법'}</button>)}</div>
-    <p>이전에 획득한 능력을 출전 편성에서 장착하거나 반환할 수 있습니다.</p>
-    {!entries.length && <p>보유 능력이 없습니다.</p>}
-    {kind==='arts' && <div className="camp-tabs" role="group" aria-label="보관함 전법 종류">
-      {['전체',...sevenArtKinds].map(label=><button key={label} aria-pressed={category===label}
-        onClick={()=>setCategory(label)}>{label}</button>)}
-    </div>}
-    <div className="training-stock">{entries.filter(([id])=>kind!=='arts' || category==='전체' || sevenArtKind(subArts[id])===category).map(([id,item])=>{
-      const total = state.stock?.[kind][id] ?? 0
-      const troop = kind==='arts' && subArts[id].troop
-      const worn = state.roster.filter(key=>state.abilityLoadouts?.[key]?.[kind].includes(id))
-      return <details key={id}><summary><b>{available(state,kind,id)} / {total}</b>{kind==='arts' && `[${sevenArtKind(subArts[id])}] `}{item.name}{troop && ' · '+sevenClasses[troop].name}</summary>
-        <p>{kind==='traits'?subTraits[id].description:sevenArtDescription(subArts[id])}</p>
-        {!!worn.length && <small>교체 등록 · {worn.map(key=>officerById[key].name).join(', ')}</small>}</details>
-    })}</div>
-  </section>
-}
-
 function Camp({ state, dispatch, data }: ScreenProps) {
   const [troopFilter, setTroopFilter] = useState<TroopFilterValue>('')
   const fieldLimit = data.expedition ? EXPEDITION_FIELD_LIMIT : FIELD_LIMIT
   const matchesTroop = (id: string) => !troopFilter || (data.expedition
     ? sevenFilterFor(officerById[id].name) : troopClassFor(officerById[id].role, data.officers[id]?.classId)) === troopFilter
-  const [tab, setTab] = useState<'shop' | 'lineup' | 'research' | 'troops' | 'stock'>(data.expedition ? 'lineup' : 'shop')
-  const hasStock = Object.values(state.stock ?? {}).some(kind => Object.values(kind).some(count => count > 0))
+  const [tab, setTab] = useState<'shop' | 'lineup' | 'research' | 'troops'>(data.expedition ? 'lineup' : 'shop')
   const firstBattle = state.phase === 'draft'
   const atEnd = !firstBattle && state.stage === STAGE_COUNT
   const nextStage = data.stages[firstBattle ? 0 : state.stage]
@@ -825,15 +782,13 @@ function Camp({ state, dispatch, data }: ScreenProps) {
       <button aria-pressed={tab === 'shop'} onClick={() => setTab('shop')}>{data.expedition ? '장수 영입' : '대기 상점'}</button>
       <button aria-pressed={tab === 'lineup'} onClick={() => setTab('lineup')}>출전 편성 · {state.lineup.length}/{fieldLimit}</button>
       {troops && <>
-        {hasStock && <button aria-pressed={tab === 'stock'} onClick={() => setTab('stock')}>능력 보관함</button>}
         <button aria-pressed={tab === 'troops'} onClick={() => setTab('troops')}>병력 모집</button>
         <button aria-pressed={tab === 'research'} onClick={() => setTab('research')}>군사 연구소</button>
         <strong className="camp-gold" aria-live="polite">군자금 {state.gold.toLocaleString('ko-KR')} G</strong>
       </>}
     </div>
     {(tab === 'shop' || tab === 'lineup') && <TroopFilter value={troopFilter} onChange={setTroopFilter} landOnly={data.source === 'jo'} />}
-    {tab === 'stock' ? <AbilityStock state={state} />
-    : tab === 'research' ? <MilitaryResearch state={state} dispatch={dispatch} />
+    {tab === 'research' ? <MilitaryResearch state={state} dispatch={dispatch} />
     : tab === 'troops' && troops ? <section className="military-research">
       <p>모집한 병력은 예비 병력에 추가됩니다. 출전 편성에서 배치하세요.</p>
       <p>징병 제도 할인 {(state.research?.levy ?? 0) * 6}% · 총병력 한도 {TROOP_LIMIT.toLocaleString('ko-KR')}명</p>

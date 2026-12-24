@@ -26,12 +26,8 @@ const plans={
   특화:['crossbowAttack','armyAttack','capacity','crossbowDefense','capacity','spearAttack','armyDefense'],
   군수:['levy','medic','capacity','capacity','capacity','morale'],
 }
-const presets={
-  공격:{traits:['assault','strategist'],arts:['strike','fire']},
-  생존:{traits:['insight','medicine'],arts:['heal','defend']},
-}
 const rows=[], cache=new Map()
-function start(team,preset){
+function start(team){
   const ids=teams[team].split(' ').map(name=>officers.find(o=>o.name===name).id)
   let state=createCampaign(true)
   for(const id of ids) state=reduce(state,{type:'draft',id})
@@ -39,10 +35,6 @@ function start(team,preset){
   if(experimental) state={...state,roster:ids,lineup:ids}
   state=reduce(reduce(state,{type:'captain',id:ids[0]}),{type:'confirmDraft'})
   assert.deepEqual(state.lineup,ids)
-  if(preset) for(const id of ids) {
-    state=reduce(state,{type:'abilityLoadout',id,loadout:presets[preset]})
-    assert.deepEqual(state.abilityLoadouts[id],presets[preset])
-  }
   return {state,experimental}
 }
 function camp(initial,plan,continuous){
@@ -126,7 +118,7 @@ function fight(state){
     for(const u of battle.units) {
       assert.ok(Number.isFinite(u.currentHP) && u.currentHP>=0 && u.currentHP<=u.hp,stage.name+' invalid troops')
       assert.ok(Object.values(u.seven.cooldowns).every(n=>Number.isInteger(n) && n>=0 && n<=2),stage.name+' invalid cooldown')
-      assert.ok(u.seven.healed<=Math.floor(u.hp*.2),stage.name+' excess healing')
+      assert.ok(Number.isFinite(u.seven.healed) && u.seven.healed >= 0,stage.name+' invalid healing')
       assert.equal(u.currentMP,0)
       assert.equal(u.hp+u.seven.healed-u.stats.received,u.currentHP)
     }
@@ -143,7 +135,7 @@ function fight(state){
 function encounter(state,info,costs){
   state=reduce(state,{type:'deploy'})
   assert.ok(state.battle,JSON.stringify(info))
-  const key=JSON.stringify([state.stage,state.lineup,state.captain,state.abilityLoadouts,state.troopAssignments,state.research])
+  const key=JSON.stringify([state.stage,state.lineup,state.captain,state.troopAssignments,state.research])
   if(!cache.has(key)) cache.set(key,{...fight(state),sample:cache.size+1})
   const {state:finished,metrics,sample}=cache.get(key)
   const row={...info,...metrics,sample,costs,gold:state.gold,reserve:troopBudget(state).reserve,research:state.research??{},income:0}
@@ -151,24 +143,24 @@ function encounter(state,info,costs){
   return {state:{...state,battle:finished.battle,clearResult:finished.clearResult},row}
 }
 const zero={troops:0,hire:0,research:0}
-function independent(team,plan,preset){
-  console.error('독립',team,plan,preset??'',cache.size)
-  const {state,experimental}=start(team,preset)
+function independent(team,plan){
+  console.error('독립',team,plan,cache.size)
+  const {state,experimental}=start(team)
   let funds=0
   for(const stage of expeditionCampaign.stages){
     const prepared=funds ? camp({...state,phase:'camp',stage:stage.number-1,gold:funds},plan,false) : {state,costs:zero}
-    const {row}=encounter(prepared.state,{mode:'independent',team,experimental,plan,preset,funds},prepared.costs)
+    const {row}=encounter(prepared.state,{mode:'independent',team,experimental,plan,funds},prepared.costs)
     if(row.result==='win') row.income=stage.reward
     funds+=stage.reward
   }
 }
-function campaign(team,plan,seed,preset){
-  console.error('연속',team,plan,seed,preset??'',cache.size)
-  let {state,experimental}=start(team,preset)
+function campaign(team,plan,seed){
+  console.error('연속',team,plan,seed,cache.size)
+  let {state,experimental}=start(team)
   assert.ok(!experimental)
   let rng=seed,costs=zero
   while(state.phase!=='complete'){
-    const result=encounter(state,{mode:'campaign',team,plan,seed,preset},costs)
+    const result=encounter(state,{mode:'campaign',team,plan,seed},costs)
     state=result.state
     if(result.row.result!=='win'){
       if(state.battle.result==='loss'){
@@ -191,14 +183,12 @@ function campaign(team,plan,seed,preset){
 for(const team of Object.keys(teams)) start(team)
 for(const plan of Object.keys(plans)) independent('추천',plan)
 for(const team of Object.keys(teams)) if(team!=='추천') independent(team,'균형')
-for(const preset of Object.keys(presets)) independent('추천','균형',preset)
 for(const seed of [7,42]){
   for(const plan of Object.keys(plans)) campaign('추천',plan,seed)
   for(const team of ['균형','방패','노병','혼합']) campaign(team,'균형',seed)
-  for(const preset of Object.keys(presets)) campaign('추천','균형',seed,preset)
 }
 const output=process.argv.slice(2).find(arg=>!arg.startsWith('--'))??'seven-balance.json.local'
-writeFileSync(output,JSON.stringify({originalPace,classes:sevenClasses,teams,plans,presets,unique:cache.size,rows}))
+writeFileSync(output,JSON.stringify({originalPace,classes:sevenClasses,teams,plans,presets:{},unique:cache.size,rows}))
 console.log(output,cache.size,'unique battles',rows.filter(r=>r.result==='limit').length,'limits')
 for(const [name,group] of Object.entries(Object.groupBy(rows,r=>[r.mode,r.team,r.plan,r.seed,r.preset].filter(Boolean).join('/')))){
   const mean=k=>(group.reduce((s,r)=>s+r[k],0)/group.length).toFixed(2)
