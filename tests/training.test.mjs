@@ -63,7 +63,7 @@ test('양 진영은 첫 전장부터 특기 3종과 병종 전법 5개·공통 �
     assert.equal(new Set(ids).size,3,name)
     assert.equal(ids[0],baseSkills(name).traitId,name)
   }
-  for(let n=1;n<=50;n++){
+  for(let n=1;n<=expeditionCampaign.stages.length;n++){
     const battle=act(n===1?start:{...camp,stage:n-1},{type:'deploy'}).battle
     for(const unit of battle.units){
       assertFixedArts(unit)

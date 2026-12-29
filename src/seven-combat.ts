@@ -298,6 +298,7 @@ export function addSevenEffect(battle: Battle, source: Unit, target: Unit, kind:
     if(kind==='burn') existing.source=source.id
   }
   else target.seven.effects.push({kind,value:actual,until,source:source.id})
+  return true
 }
 function cleanseSeven(target: Unit) {
   if(!target.seven) return
@@ -647,9 +648,10 @@ export function sevenArtPreview(battle: Battle, unit: Unit, id: string, aim: Poi
 function moveSeven(battle: Battle, unit: Unit, path: Point[]) {
   if(!path.length) return
   const start={x:unit.x,y:unit.y}
+  const eventIndex = battle.events?.length ?? 0
   const actual=walkSeven(battle,unit,path)
   unit.seven!.moved+=actual.length
-  if(actual.length) battle.events?.push({move:{unit:unit.id,path:[start,...actual]}})
+  if(actual.length) battle.events?.splice(eventIndex, 0, {move:{unit:unit.id,path:[start,...actual]}})
 }
 export function walkSeven(battle: Battle, unit: Unit, path: Point[]) {
   const result:Point[]=[]
@@ -661,7 +663,10 @@ export function walkSeven(battle: Battle, unit: Unit, path: Point[]) {
     if(trap) {
       const source=battle.units.find(u=>u.id===trap.source)
       battle.sevenTraps=battle.sevenTraps?.filter(t=>t!==trap)
-      if(source) { sevenHit(battle,source,unit,sevenDamage(battle,source,unit,{power:90,school:'strategy',artId:'trap',record:true}),false,'trap'); addSevenEffect(battle,source,unit,'pin',1) }
+      if (source) {
+        sevenHit(battle,source,unit,sevenDamage(battle,source,unit,{power:90,school:'strategy',artId:'trap',record:true}),false,'trap')
+        if (addSevenEffect(battle, source, unit, 'pin', 1)) battle.events?.push({ pin: [unit.id] })
+      }
       log(battle,`${unit.name} · 십면매복 함정 발동`)
       delete battle.pendingMove
       break
@@ -724,12 +729,26 @@ function resolveSevenArt(battle: Battle, unit: Unit, id: string, aim: Point, rol
     while (hits < 3 && roll() < art.extraHitChance) hits++
   }
   const impacts=[]
+  const flameCells = id === 'fire' ? aimedArtCells(battle, unit, aim, 'aimLine').map(point => ({
+    point, target: targets.find(target => target.x === point.x && target.y === point.y)?.id,
+  })) : undefined
+  const confusedTargets: string[] = []
+  const pinnedTargets: string[] = []
+  const silencedTargets: string[] = []
+  const applyEffects = (target: Unit, effects: SevenArt['effects']) => {
+    for (const [kind, value] of Object.entries(effects ?? {})) {
+      const applied = addSevenEffect(battle, unit, target, kind as SevenEffectKind, value!, id)
+      if (applied && kind === 'confusion') confusedTargets.push(target.id)
+      if (applied && kind === 'pin') pinnedTargets.push(target.id)
+      if (applied && kind === 'silence') silencedTargets.push(target.id)
+    }
+  }
   let physicalDamage=0
   for(const target of targets) {
     if(unit.currentHP<=0) break
     if(target.currentHP<=0) continue
     if(art.removeBuff) target.seven!.effects=target.seven!.effects.filter(e=>!(e.value>0 && ['defense','guard'].includes(e.kind)))
-    if(art.beforeDamage) for(const [kind,value] of Object.entries(art.effects ?? {})) addSevenEffect(battle,unit,target,kind as SevenEffectKind,value!,id)
+    if(art.beforeDamage) applyEffects(target, art.effects)
     if(art.power) {
       let power=art.linePower && target!==targets[0] ? art.linePower : art.movingPower && state.moved>=1 ? art.movingPower : art.power
       if(art.terrainBonus && (forest(battle,unit) || forest(battle,target) || water(battle,target))) power*=1.15
@@ -756,7 +775,7 @@ function resolveSevenArt(battle: Battle, unit: Unit, id: string, aim: Point, rol
         log(battle,`${unit.name} → ${target.name} · ${art.effects?.confusion?'혼란':'상태이상'} ${statusSuccess?'성공':'실패'} (성공률 ${chance}%)`)
       }
     }
-    if(!art.beforeDamage && statusSuccess) for(const [kind,value] of Object.entries(art.effects ?? {})) addSevenEffect(battle,unit,target,kind as SevenEffectKind,value!,id)
+    if(!art.beforeDamage && statusSuccess) applyEffects(target, art.effects)
     if((art.fire && !art.effects?.burn) || (art.igniteChance && roll()<art.igniteChance)) battle.burning=[...(battle.burning ?? []).filter(p=>p.x!==target.x || p.y!==target.y),{x:target.x,y:target.y,round:battle.round,source:unit.id}]
     if(art.push && target.currentHP>0 && unit.currentHP>0) {
       const direction=hexDirection(unit,target), point=direction>=0 ? hexStep(target,direction) : undefined
@@ -766,8 +785,15 @@ function resolveSevenArt(battle: Battle, unit: Unit, id: string, aim: Point, rol
     if(art.movement==='displace' && target.currentHP>0) { const end=escapeCell(battle,target,adjacent(battle,target,false)[0]); if(end) moveSeven(battle,target,[end]) }
   }
   if(physicalDamage) recoverSevenAttack(battle,unit,physicalDamage,art.drain)
-  if(impacts.length) { const [impact,...additionalImpacts]=impacts; battle.events?.push({impact:{...impact,facing:unit.facing ?? 'down'},additionalImpacts}) }
-  for(const [kind,value] of Object.entries(art.selfEffects ?? {})) addSevenEffect(battle,unit,unit,kind as SevenEffectKind,value!,id)
+  if (impacts.length) {
+    const [impact, ...additionalImpacts] = impacts
+    battle.events?.push({ impact: { ...impact, facing: unit.facing ?? 'down', artId: id }, additionalImpacts,
+      ...(flameCells && { flameCells }) })
+  }
+  applyEffects(unit, art.selfEffects)
+  if (confusedTargets.length) battle.events?.push({ confusion: confusedTargets })
+  if (pinnedTargets.length) battle.events?.push({ pin: pinnedTargets })
+  if (silencedTargets.length) battle.events?.push({ silence: silencedTargets })
   if(art.selfMorale) {
     if(has(unit,'rally')) trigger(unit,'rally')
     for(const friend of [unit,...adjacent(battle,unit)]) sevenMorale(battle,friend,moraleArtAmount(unit,art.selfMorale,art.school))

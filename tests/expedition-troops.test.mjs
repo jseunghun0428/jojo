@@ -212,6 +212,17 @@ test('old expedition saves migrate inventory, shop, pending rewards and injured 
   const id = loaded.offers.officers.find(officer => !loaded.roster.includes(officer))
   const recruitment = reduce({ ...loaded, gold: 10000 }, { type: 'buy', kind: 'officers', id })
   assert.deepEqual(troopBudget(recruitment), budget, 'migrated saves must not mint troops on recruitment')
+
+  saveCampaign({ ...loaded, stage: 21, gold: 700, lastClearReward: 1050 }, 'expedition')
+  const paid = loadCampaign('expedition')
+  assert.equal(paid.gold, 700)
+  assert.equal(paid.lastClearReward, 1050)
+  const upcoming = reduce(paid, { type: 'deploy' })
+  assert.equal(upcoming.stage, 22)
+  upcoming.battle.result = 'win'
+  const collected = reduce(upcoming, { type: 'collect', rolls: Array(10).fill(0) })
+  assert.equal(collected.lastClearReward, expeditionReward(upcoming.battle, 1350))
+  assert.equal(collected.gold, 700 + collected.lastClearReward)
 })
 
 test('expedition carries full hundreds forward and returns only leftover survivors to reserves', () => {
@@ -231,8 +242,10 @@ test('expedition carries full hundreds forward and returns only leftover survivo
 
 test('gold only, research limits, discounted reserves and casualty recovery', () => {
   const rewards = expeditionCampaign.stages.map(s => s.reward)
-  assert.deepEqual([rewards[0], rewards[4], rewards[49]], [400, 550, 1450])
-  assert.equal(rewards.reduce((a,b) => a+b, 0), 41300)
+  assert.deepEqual([rewards[0], rewards[2], rewards.at(-1)], [400, 700, 2240])
+  const chapterTotals = [0, 0, 0, 0, 0]
+  for (const stage of expeditionCampaign.stages) chapterTotals[stage.tier] += stage.reward
+  assert.deepEqual(chapterTotals, [4340, 6240, 8240, 10840, 13140])
   const study = id => ({type:'research', id})
   const recruit = count => ({type:'recruitTroops', count})
   const start = lobby()

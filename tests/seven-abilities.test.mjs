@@ -71,7 +71,7 @@ test('ally AI finishes a manual move in place and leaves other allies ready',()=
 
 test('every playable officer and all enemy candidates have four-class abilities and valid default slots',()=>{
   const names=new Set([...officers.map(o=>o.name),...expeditionCampaign.stages.flatMap(s=>s.enemies.map(e=>e.name))])
-  assert.equal(names.size,130)
+  assert.equal(names.size,129)
   assert.deepEqual(Object.keys(sevenClasses),['shield','spear','cavalry','crossbow'])
   for(const name of names) {
     const officer=sevenOfficers[name]
@@ -252,6 +252,10 @@ test('charges cannot cross blocked routes, breakthrough keeps distinct positions
   assert.equal(next.units[1].stats.trap,4000-next.units[0].currentHP)
   assert.equal(next.pendingMove,undefined)
   assert.equal(next.sevenTraps.length,0)
+  assert.deepEqual(next.events, [
+    { move: { unit: trapped.units[0].id, path: [{ x: 1, y: 3 }, { x: 2, y: 3 }] } },
+    { pin: [trapped.units[0].id] },
+  ])
   assert.equal(step(next,{type:'cancel-move',unit:next.units[0].id}),next)
   assert.equal(trapped.sevenTraps.length,1,'previous state must retain its trap')
 })
@@ -588,19 +592,19 @@ test('fire ticks credit the caster, extinguish removes tiles, blocked pushes inc
   assert.equal(t.stats.received,p.stats.physical)
 })
 
-test('only the 16 late regular stages accelerate, starting on day eight',()=>{
+test('only the 10 late regular stages accelerate, starting on day eight',()=>{
   const stages=[]
   for(const stage of expeditionCampaign.stages) {
     const state=stage.number===1 ? lobby() : {...lobby(),phase:'camp',stage:stage.number-1}
     const {battle}=reduce(state,{type:'deploy'})
-    const applies=stage.number>30 && stage.number%5!==0
+    const applies=stage.tier>=3 && !stage.expedition.chief
     if(battle.lateBattle) stages.push(stage.number)
     for(const [round,factor] of [[1,1],[7,1],[8,1.7],[9,2.4],[10,3.1],[11,3.5],[30,3.5]]) {
       battle.round=round
       assert.equal(lateBattleMultiplier(battle),applies ? factor : 1,stage.name)
     }
   }
-  assert.equal(stages.length,16)
+  assert.equal(stages.length,10)
 })
 
 test('late battle tempo is symmetric, forecasts agree, and healing and residual fire stay fixed',()=>{
@@ -630,7 +634,7 @@ test('late battle pace survives saves and old in-progress battles keep their ori
   const storage=new Map(), previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
   t.after(()=>{if(previous) Object.defineProperty(globalThis,'localStorage',previous); else delete globalThis.localStorage})
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}})
-  const state=reduce({...lobby(),phase:'camp',stage:30},{type:'deploy'})
+  const state=reduce({...lobby(),phase:'camp',stage:21},{type:'deploy'})
   state.battle.round=9
   saveCampaign(state,'expedition')
   assert.equal(lateBattleMultiplier(loadCampaign('expedition').battle),2.4)
@@ -663,6 +667,10 @@ test('강격과 연격은 단일 대상, 난사는 중심과 인접 여섯 칸�
     const preview=sevenArtPreview(fight,a,id,b)
     assert.equal(preview.length,id==='volley'?7:1,id)
     assert.ok(useSevenArt(fight,a,id,b))
+    const impacts=fight.events.filter(event=>'impact' in event)
+    assert.equal(impacts.length,1,id)
+    assert.equal(impacts[0].impact.artId,id)
+    assert.equal(impacts[0].impact.target,b.id)
     for(const row of preview) assert.ok(row.damage>0 && row.damage===row.target.hp-row.target.currentHP)
     assert.equal(far.hp,far.currentHP)
     if(id==='thrust') assert.ok(ring.every(u=>u.hp===u.currentHP))
@@ -741,10 +749,18 @@ test('교란의 지력 차 보정, 상하한, 미리보기와 실제 판정 경�
       const sim=structuredClone(fight), [a,b]=sim.units
       assert.ok(useSevenArt(sim,a,'disrupt',b,()=>success?chance-.01:chance))
       assert.equal(!!sevenEffect(b,'confusion'),success)
+      assert.deepEqual(sim.events, success ? [{ confusion: [b.id] }] : [])
       assert.equal(a.seven.cooldowns.disrupt,undefined)
       assert.equal(a.morale,30)
       assert.equal(a.done,true)
       assert.ok(sim.log.some(line=>line.includes(success?'혼란 성공':'혼란 실패')))
+    }
+    for (const immune of [false, true]) {
+      const sim=structuredClone(fight), [a,b]=sim.units
+      if (immune) b.seven.statusImmuneUntil={ confusion: b.seven.turn }
+      else addSevenEffect(sim,a,b,'confusion',1)
+      assert.ok(useSevenArt(sim,a,'disrupt',b,()=>0))
+      assert.deepEqual(sim.events, [])
     }
   }
 })
@@ -937,6 +953,8 @@ test('낙석은 단일 대상에게 책략 120% 피해와 혼란 판정을 적�
   assert.ok(useSevenArt(fight,caster,'rock',center,()=>rolls++===0?0:99))
   assert.equal(rolls,1)
   assert.ok(sevenEffect(center,'confusion'))
+  assert.equal(fight.events[0].impact.target, center.id)
+  assert.deepEqual(fight.events.slice(1), [{ confusion: [center.id] }])
   assert.ok(ring.every(t=>t.currentHP===t.hp && !sevenEffect(t,'confusion')))
 })
 
@@ -964,8 +982,32 @@ test('열화의 미리보기와 피해는 조준점부터 직선 세 칸에 일�
   assert.deepEqual(sevenArtOverlay(fight,caster,'fire',center).area,[3,4,5].map(x=>({x,y:3})))
   assert.deepEqual(sevenArtPreview(fight,caster,'fire',center).map(row=>row.target),[center,second,third])
   assert.ok(useSevenArt(fight,caster,'fire',center))
+  assert.deepEqual(fight.events[0].flameCells, [center,second,third].map(({ x, y, id }) => ({
+    point: { x, y }, target: id,
+  })))
   assert.ok([center,second,third].every(u=>u.currentHP<u.hp))
   assert.equal(offLine.currentHP,offLine.hp)
+})
+
+test('열화 점화는 대각선과 축 사이 조준에서 빈 칸도 포함하고 판 밖 칸만 제외한다', () => {
+  const cases = [
+    { caster: { x: 3, y: 3 }, cells: [{ x: 4, y: 4 }, { x: 4, y: 5 }, { x: 5, y: 6 }] },
+    { caster: { x: 3, y: 3 }, cells: [{ x: 5, y: 4 }, { x: 6, y: 4 }, { x: 7, y: 4 }] },
+    { caster: { x: 8, y: 3 }, cells: [{ x: 10, y: 3 }, { x: 11, y: 3 }] },
+  ]
+  for (const { caster: origin, cells } of cases) {
+    const caster = unit('곽가', 'ally', origin.x, origin.y)
+    const [aim] = cells
+    const target = unit('조조', 'enemy', aim.x, aim.y)
+    const fight = arena(caster, target)
+    caster.seven.loadout.arts[0] = 'fire'
+    assert.deepEqual(sevenArtOverlay(fight, caster, 'fire', aim).area, cells)
+    assert.ok(useSevenArt(fight, caster, 'fire', aim))
+    assert.deepEqual(fight.events[0].flameCells, cells.map((point, index) => ({
+      point, target: index === 0 ? target.id : undefined,
+    })))
+    assert.equal(fight.burning?.length ?? 0, 0)
+  }
 })
 
 test('화시는 물리와 책략 피해를 모두 기록하고 40% 미만에서 발화한다',()=>{
@@ -1044,9 +1086,20 @@ test('봉책은 책략 전법만 제한하고 명경은 확률형 상태 부여�
   assert.equal(protectedChance,Math.max(20,normal-10))
   assert.ok(useSevenArt(fight,a,'sealStrategy',b,()=>0))
   assert.equal(sevenEffect(b,'silence'),1)
+  assert.deepEqual(fight.events,[{silence:[b.id]}])
   assert.deepEqual(sevenArtTargets(fight,b,'fire'),[])
   assert.ok(sevenArtTargets(fight,b,'strike').length)
   assert.equal(canCounter(b,a,fight.grid),true)
+
+  for (const blocked of ['failure','immune','active']) {
+    const source=unit('곽가','ally',2), target=unit('등무','enemy',3), battle=arena(source,target)
+    source.seven.loadout.arts=['sealStrategy',null]
+    if (blocked==='immune') target.seven.statusImmuneUntil={silence:target.seven.turn}
+    if (blocked==='active') addSevenEffect(battle,source,target,'silence',1)
+    assert.ok(useSevenArt(battle,source,'sealStrategy',target,()=>blocked==='failure' ? 99 : 0))
+    assert.deepEqual(battle.events,[])
+    assert.equal(sevenEffect(target,'silence'),blocked==='active' ? 1 : 0)
+  }
 })
 
 test('전법 24종과 책략 12종을 구별하고 봉책은 지원 책략도 차단하되 화시는 허용한다',()=>{
@@ -1319,6 +1372,15 @@ test('쇄진과 견제는 지력 차이로 상태 효과를 판정하고 실패�
       assert.equal(target.hp-target.currentHP,forecast.damage)
       assert.equal(!!sevenEffect(target,kind),success)
       assert.equal(source.morale,80)
+      assert.deepEqual(sim.events.slice(1), kind === 'pin' && success ? [{ pin: [target.id] }] : [])
+    }
+    if (kind !== 'pin') continue
+    for (const immune of [true, false]) {
+      const sim = structuredClone(fight), [source, target] = sim.units
+      if (immune) target.seven.statusImmuneUntil = { pin: target.seven.turn }
+      else addSevenEffect(sim, source, target, 'pin', 1)
+      assert.ok(useSevenArt(sim, source, id, target, () => 0))
+      assert.deepEqual(sim.events.slice(1), [])
     }
   }
 })

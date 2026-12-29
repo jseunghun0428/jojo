@@ -15,16 +15,38 @@ import { expeditionFormation, unitFormation } from './unit-formation.ts'
 import troopAtlasUrl from './assets/expedition-units.png'
 import { yeonggeolFrame } from './yeonggeol.ts'
 import type { BattleElement } from './war-arts.ts'
-import { paintElementBurst, paintMarch, paintStrike } from './expedition-fx.ts'
+import { paintChargedStrike, paintConfusion, paintElementBurst, paintFlameCell, paintMarch, paintPin, paintSilence, paintStrike } from './expedition-fx.ts'
 import { paintExpeditionLandscape } from './expedition-landscape.ts'
 import terrainAtlasUrl from './assets/expedition-terrain.jpg'
 
 const STEP_MS = 200
 const IMPACT_MS = 680
 const HIT_MS = 320
+const STRIKE_CHARGE_MS = 400
+const STRIKE_SWING_MS = 96
+const FLAME_STEP_MS = 130
+const FLAME_CELL_MS = 320
+const CONFUSION_MS = 420
+const PIN_MS = 520
+const SILENCE_MS = 530
 const ELEMENTAL_IMPACT_MS = 850
 const FIRE_SETTLE_MS = 600
 const TERRAIN_FLAME = 'elemental-terrain-fire'
+
+function strikeSilhouette(scene: Phaser.Scene, frame: Phaser.Textures.Frame) {
+  const key = `strike-silhouette:${frame.texture.key}:${frame.name}`
+  if (!scene.textures.exists(key)) {
+    const texture = scene.textures.createCanvas(key, frame.cutWidth, frame.cutHeight)!
+    const context = texture.context
+    context.drawImage(frame.source.image as HTMLImageElement | HTMLCanvasElement, frame.cutX, frame.cutY, frame.cutWidth, frame.cutHeight,
+      0, 0, frame.cutWidth, frame.cutHeight)
+    context.globalCompositeOperation = 'source-in'
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, frame.cutWidth, frame.cutHeight)
+    texture.refresh()
+  }
+  return key
+}
 const FRAME_SIZE = 48
 const MIN_BATTLE_TILE_WIDTH = 60
 const FIRE_TERRAIN_TEXTURE = 'jo-fire-terrain'
@@ -283,7 +305,11 @@ export default function BattleMap(props: MapProps) {
   // Keep legacy battles intact while expedition attacks use only the unit animation.
   const showAttackEffects = !expedition
   const eventDuration = (event: BattleEvent) => 'move' in event ? (event.move.path.length - 1) * STEP_MS
-    : 'turn' in event ? 900 : showAttackEffects && event.impact.element ? ELEMENTAL_IMPACT_MS : IMPACT_MS
+    : 'turn' in event ? 900 : 'confusion' in event ? CONFUSION_MS
+    : 'pin' in event ? PIN_MS : 'silence' in event ? SILENCE_MS
+    : expedition && event.impact.artId === 'strike' ? STRIKE_CHARGE_MS + STRIKE_SWING_MS + IMPACT_MS - HIT_MS
+    : event.flameCells ? HIT_MS + (event.flameCells.length - 1) * FLAME_STEP_MS + FLAME_CELL_MS
+    : showAttackEffects && event.impact.element ? ELEMENTAL_IMPACT_MS : IMPACT_MS
   const isBattle = props.units !== undefined
   const localGraphics = useContext(LocalGraphicsContext)
   const sprites = useRef(localGraphics)
@@ -370,6 +396,7 @@ export default function BattleMap(props: MapProps) {
             const graphics = this.add.graphics()
             const rims = this.add.graphics().setDepth(.8)
             const hitGraphics = this.add.graphics().setDepth(0.5)
+            const statusGraphics = this.add.graphics().setDepth(1.5)
             const hasFireTexture = createFireAnimation(this)
             const effectSprites = new Map<string, Phaser.GameObjects.Sprite>()
             const scene = this
@@ -468,11 +495,13 @@ export default function BattleMap(props: MapProps) {
               let banner = false
               let actingId: string | undefined
               const hp = new Map<string, number>()
-              const receivingImpacts = new Map<string, BattleHit>()
+              const receivingImpacts = new Map<string, { hit: BattleHit; time: number }>()
               let march: { unit: string; start: Point; end: Point; cell: Point; progress: number } | undefined
               const floodedCells = new Set(current.current.flooded?.map(key))
               const burningCells = new Set(burning?.map(key))
-              let visibleImpact: { impact: BattleImpact; time: number } | undefined
+              let visibleImpact: { impact: BattleImpact; time: number; strikeTime?: number } | undefined
+              let flameCells: { point: Point; progress: number }[] = []
+              let statusEffect: { kind: 'confusion' | 'pin' | 'silence'; targets: string[]; progress: number } | undefined
               let remaining = events === previousEvents ? elapsed : 0
               for (const event of events ?? []) {
                 if (remaining < 0) break
@@ -482,22 +511,42 @@ export default function BattleMap(props: MapProps) {
                   remaining -= eventDuration(event)
                   continue
                 }
+                if ('confusion' in event || 'pin' in event || 'silence' in event) {
+                  const duration = eventDuration(event)
+                  if (remaining < duration) {
+                    const progress = remaining / duration
+                    statusEffect = 'confusion' in event
+                      ? { kind: 'confusion', targets: event.confusion, progress }
+                      : 'pin' in event ? { kind: 'pin', targets: event.pin, progress }
+                      : { kind: 'silence', targets: event.silence, progress }
+                  }
+                  remaining -= duration
+                  continue
+                }
                 if ('impact' in event) {
                   const impact = event.impact
                   const impactDuration = eventDuration(event)
+                  const strikeTime = expedition && impact.artId === 'strike' ? remaining - STRIKE_CHARGE_MS : undefined
+                  const time = strikeTime === undefined ? remaining : strikeTime + HIT_MS - STRIKE_SWING_MS
                   const impacts = [impact, ...(event.additionalImpacts ?? [])]
                   const pose = poses.get(impact.attacker)
                   poses.set(impact.attacker, { ...pose, facing: impact.facing, step: 0 })
-                  if (remaining >= HIT_MS) {
-                    for (const hit of impacts) {
+                  for (const hit of impacts) {
+                    const flameIndex = event.flameCells?.findIndex(cell => cell.target === hit.target) ?? -1
+                    const hitTime = time - Math.max(0, flameIndex) * FLAME_STEP_MS
+                    if (hitTime >= HIT_MS) {
                       hp.set(hit.target, hit.remainingHP)
-                      if (remaining < impactDuration) receivingImpacts.set(hit.target, hit)
-                      if (hit.burningTile && remaining >= FIRE_SETTLE_MS) burningCells.add(key(hit.burningTile))
+                      if (remaining < impactDuration) receivingImpacts.set(hit.target, { hit, time: hitTime })
+                      if (hit.burningTile && hitTime >= FIRE_SETTLE_MS) burningCells.add(key(hit.burningTile))
                     }
                   }
                   if (remaining < impactDuration) {
-                    visibleImpact = { impact, time: remaining }
+                    visibleImpact = { impact, time, strikeTime }
                     actingId = impact.attacker
+                    flameCells = event.flameCells?.flatMap(({ point }, index) => {
+                      const progress = (remaining - HIT_MS - index * FLAME_STEP_MS) / FLAME_CELL_MS
+                      return progress >= 0 && progress < 1 ? [{ point, progress }] : []
+                    }) ?? []
                   }
                   remaining -= impactDuration
                   continue
@@ -541,18 +590,27 @@ export default function BattleMap(props: MapProps) {
               graphics.clear()
               rims.clear()
               hitGraphics.clear()
+              statusGraphics.clear()
+              for (const { point, progress } of flameCells) {
+                fillCell(hitGraphics, point, 0xf16a25, Math.sin(progress * Math.PI) * .26, 3)
+                const { x, y } = center(point)
+                paintFlameCell(hitGraphics, x, y, progress)
+              }
               techniqueLabel.setVisible(false)
               if (visibleImpact) {
-                const { impact, time } = visibleImpact
+                const { impact, time, strikeTime } = visibleImpact
                 const source = units.find(unit => unit.id === impact.attacker)
                 const target = units.find(unit => unit.id === impact.target)
                 if (source?.morale !== undefined && target) {
                   const from = poses.get(source.id)?.point ?? center(source)
-                  if (showAttackEffects) {
+                  if (strikeTime !== undefined && strikeTime >= 0) {
+                    const to = poses.get(target.id)?.point ?? center(target)
+                    paintChargedStrike(statusGraphics, from, to, strikeTime, STRIKE_SWING_MS)
+                  } else if (showAttackEffects) {
                     const to = poses.get(target.id)?.point ?? center(target)
                     paintStrike(hitGraphics, impact, source, from, to, time, HIT_MS)
                   }
-                  if (impact.technique) {
+                  if (impact.technique && strikeTime === undefined) {
                     techniqueLabel.setText(source.name + ' · ' + impact.technique)
                       .setPosition(Phaser.Math.Clamp(from.x, techniqueLabel.width / 2, width - techniqueLabel.width / 2),
                         Math.max(techniqueLabel.height + 3, from.y - 26)).setVisible(true)
@@ -654,9 +712,13 @@ export default function BattleMap(props: MapProps) {
                 const unit = { ...original, currentHP: hp.get(original.id) ?? original.currentHP }
                 const attack = visibleImpact?.impact
                 const time = visibleImpact?.time ?? 0
-                const attacking = attack?.attacker === unit.id &&
+                const strikeTime = visibleImpact?.strikeTime
+                const striking = strikeTime !== undefined && attack?.attacker === unit.id
+                const charging = striking && strikeTime < 0
+                const attacking = attack?.attacker === unit.id && !charging &&
                   (expedition ? time < HIT_MS * 2 : !attack.element || time < 500)
-                const receiving = receivingImpacts.get(unit.id)
+                const reception = receivingImpacts.get(unit.id)
+                const receiving = reception?.hit
                 if (unit.currentHP <= 0 && !receiving) continue
                 if (targets?.has(unit.id)) {
                   fillCell(graphics, unit, 0xf18767, 0.35)
@@ -664,6 +726,15 @@ export default function BattleMap(props: MapProps) {
                 }
                 const pose = poses.get(unit.id)
                 const position = pose?.point ?? center(unit)
+                const strikeSource = strikeTime !== undefined && receiving && attack?.target === unit.id
+                  ? units.find(other => other.id === attack.attacker) : undefined
+                const sourcePosition = strikeSource && (poses.get(strikeSource.id)?.point ?? center(strikeSource))
+                const recoilX = sourcePosition ? position.x - sourcePosition.x : 0
+                const recoilY = sourcePosition ? position.y - sourcePosition.y : 0
+                const recoilProgress = Phaser.Math.Clamp(((strikeTime ?? 0) - STRIKE_SWING_MS) / 140, 0, 1)
+                const recoil = 7 * Math.sin(Math.PI * Math.sqrt(recoilProgress)) / Math.max(1, Math.hypot(recoilX, recoilY))
+                const status = statusEffect?.targets.includes(unit.id) ? statusEffect : undefined
+                const confusionProgress = status?.kind === 'confusion' ? status.progress : undefined
                 const facing = pose?.facing ?? unit.facing ?? 'down'
                 const step = pose?.step ?? 0
                 const x = position.x - TILE / 2
@@ -705,7 +776,9 @@ export default function BattleMap(props: MapProps) {
                   const direction = left ? -1 : 1
                   // Four sprite directions cover six hex neighbours. Follow the exact line of attack.
                   // Pull back, swing through at HIT_MS, hold briefly, then return to the tile.
-                  const motion = !attacking ? 0 : progress < .32 ? -.4 * progress / .32
+                  const motion = !attacking ? 0 : striking
+                    ? Math.min(1, strikeTime / STRIKE_SWING_MS) * Math.max(0, 1 - Math.max(0, strikeTime - STRIKE_SWING_MS) / 200)
+                    : progress < .32 ? -.4 * progress / .32
                     : progress < .5 ? -.4 + 1.4 * (progress - .32) / .18
                     : progress < .64 ? 1 : (1 - progress) / .36
                   const advance = motion * (troop === 'cavalry' ? 7 : troop === 'ranged' ? 3 : 5) / Math.max(1,Math.hypot(dx,dy))
@@ -727,9 +800,47 @@ export default function BattleMap(props: MapProps) {
                         .setPosition(x + slot.x + dx * advance, y + feet - stride + dy * advance)
                         .setFlipX(left).setAngle(direction * motion * (troop === 'infantry' ? 32 : troop === 'shield' ? 22 : 13))
                     }
-                    soldier.setDepth(.1 + i / 100).setAlpha(unit.done && !attacking ? .72 : 1).setVisible(true)
+                    soldier.setPosition(soldier.x + recoilX * recoil, soldier.y + recoilY * recoil)
+                      .setDepth(.1 + i / 100).setAlpha(unit.done && !attacking && !charging ? .72 : 1).setVisible(true)
+                    if (striking) {
+                      const glow = strikeTime <= 0 ? (1 + strikeTime / STRIKE_CHARGE_MS) ** 1.6
+                        : Math.max(0, 1 - Math.max(0, strikeTime - 16) / STRIKE_SWING_MS)
+                      if (glow > 0) {
+                        const glowId = `${id}:strike`
+                        let silhouette = unitImages.get(glowId)
+                        const whiteTexture = strikeSilhouette(this, soldier.frame)
+                        if (!silhouette) {
+                          silhouette = this.add.image(0, 0, whiteTexture).setOrigin(.5, 1)
+                          unitImages.set(glowId, silhouette)
+                        }
+                        silhouette.setTexture(whiteTexture).setScale(soldier.scaleX, soldier.scaleY)
+                          .setFlipX(soldier.flipX).setAngle(soldier.angle).setPosition(soldier.x, soldier.y)
+                          .setDepth(soldier.depth + .001).setAlpha(glow).setVisible(true)
+                      }
+                    }
+                    if (confusionProgress !== undefined) {
+                      const fade = Math.sin(Math.PI * confusionProgress)
+                      for (const side of [-1, 1]) {
+                        const ghostId = `${id}:confusion:${side}`
+                        let ghost = unitImages.get(ghostId)
+                        if (!ghost) {
+                          ghost = this.add.image(0, 0, texture).setOrigin(.5, 1)
+                          unitImages.set(ghostId, ghost)
+                        }
+                        const sway = Math.sin(Math.PI * 2 * confusionProgress + side)
+                        ghost.setTexture(texture, soldier.frame.name).setScale(soldier.scaleX, soldier.scaleY)
+                          .setFlipX(soldier.flipX).setAngle(soldier.angle + side * fade * 6)
+                          .setPosition(soldier.x + side * fade * (7 + sway * 3), soldier.y)
+                          .setDepth(soldier.depth - .15).setAlpha(fade * .32).setVisible(true)
+                      }
+                    }
                   })
                 }
+                if (confusionProgress !== undefined) {
+                  paintConfusion(statusGraphics, position.x, Math.max(11, position.y - 13), confusionProgress)
+                }
+                if (status?.kind === 'pin') paintPin(statusGraphics, position.x, position.y + 7, status.progress)
+                if (status?.kind === 'silence') paintSilence(statusGraphics, position.x, Math.max(15, position.y - 31), status.progress)
                 if (expedition) {
                   let name = resultLabels.get(unit.id + ':name')
                   if (!name) {
@@ -810,7 +921,8 @@ export default function BattleMap(props: MapProps) {
                   face.setTexture(texture).setPosition(cx, cy).setDisplaySize(radius * 2 - 4, radius * 2 - 4)
                     .setAlpha(unit.done ? 0.75 : 1).setVisible(true)
                 }
-                if (receiving) {
+                if (reception) {
+                  const { hit: receiving, time } = reception
                   if (showAttackEffects && receiving.element) drawElement(unit.id, receiving.element, position.x, position.y + 12, time)
                   let resultLabel = resultLabels.get(unit.id)
                   if (!resultLabel) {

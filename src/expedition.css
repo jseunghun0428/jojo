@@ -41,6 +41,7 @@
 .stage-index { list-style:none; padding:0; }
 .stage-index li { display:grid; grid-template-columns:40px 1fr 1fr 54px; align-items:center; gap:10px; padding:13px 8px; border-bottom:1px solid #42473b; }
 .stage-index b { font:20px Georgia,serif; color:#c6a77a; }
+.stage-index .stage-approach { grid-column:2/-1; }
 .stage-index .stage-officers { grid-column:2/-1; line-height:1.6; color:#cec6b6; }
 .stage-index span,.stage-index small { font-size:13px; color:#b5b9ac; }.stage-index small { text-align:right; }
 .expedition-guide { max-width:820px; }.expedition-guide h2 { margin:24px 0 8px; }.expedition-guide p { line-height:1.8; color:#d3d4c8; }.expedition-guide button { margin-top:24px; }

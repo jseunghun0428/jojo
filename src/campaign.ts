@@ -9,7 +9,7 @@ import { roles, troopClasses } from './unit-classes.ts'
 import type { TroopClass } from './unit-classes.ts'
 import { webCampaign } from './jo-game.ts'
 import type { CampaignData } from './jo-game.ts'
-import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, TROOP_LIMIT, expeditionCampaign, prepareExpedition, troopBudget, troopCapacity } from './expedition.ts'
+import { DEFAULT_ASSIGNMENT, EXPEDITION_FIELD_LIMIT, TROOP_STEP, assignedTroops, assignmentLimit, TROOP_LIMIT, expeditionCampaign, expeditionOriginalNumbers, legacyExpeditionStage, prepareExpedition, troopBudget, troopCapacity } from './expedition.ts'
 import { studies, tiers, unlockedTier, studyCost, removeRetiredStudies, recruitCounts, recruitCost, type Study, type Research } from './research.ts'
 import type { SpoilCounts } from './expedition.ts'
 import { openingIds, suggestedIds, termsFor } from './seven-ranks.ts'
@@ -77,6 +77,8 @@ export type Campaign = {
   draftConfirmed?: boolean
   loadouts?: Partial<Record<string, Loadout>>
   troopClasses?: Partial<Record<string, TroopClass>>
+  expeditionRouteVersion?: 1
+  legacyExpeditionBattle?: number
   troopSizeVersion?: 1
   stage: number
   roster: string[]
@@ -114,7 +116,7 @@ export function createCampaign(expedition = false): Campaign {
   return {
     phase: 'draft', progression: { ...initialProgression }, troopSizeVersion: 1, stage: 1, roster: [], captain: null, lineup: [], gold: 0,
     inventory: { salve: expedition ? 0 : 1, tonic: expedition ? 0 : 1 }, treasures: [], equipment: {},
-    ...(expedition && { researchTree: true, troopAssignments: {}, troopRulesVersion: 2, troopCapacityBase: DEFAULT_ASSIGNMENT }),
+    ...(expedition && { expeditionRouteVersion: 1 as const, researchTree: true, troopAssignments: {}, troopRulesVersion: 2, troopCapacityBase: DEFAULT_ASSIGNMENT }),
     offers: { officers: [], treasures: [] }, battle: null,
   }
 }
@@ -148,18 +150,25 @@ function expeditionLineup(lineup: string[], captain: string | null) {
   return [...(captain ? [captain] : []), ...lineup.filter(id => id !== captain)].slice(0, EXPEDITION_FIELD_LIMIT)
 }
 
+export function currentCampaignStage(state: Campaign, data: CampaignData): Stage {
+  return data.expedition && state.legacyExpeditionBattle
+    ? legacyExpeditionStage(state.legacyExpeditionBattle)
+    : data.stages[state.stage - 1]
+}
+
 function deploy(state: Campaign, stage: number, data: CampaignData): Campaign {
   const captain = state.captain
   if (!captain || !state.lineup.includes(captain)) return state
-  if (requiredShipIds(state, data.stages[stage - 1], data).length) return state
+  const field = currentCampaignStage({ ...state, stage }, data)
+  if (requiredShipIds(state, field, data).length) return state
   if (data.expedition) state = { ...state, lineup: expeditionLineup(state.lineup, state.captain) }
   const progression = state.progression ?? initialProgression
   const lineup = data.expedition ? state.lineup.filter(id => assignedTroops(state, id) > 0) : state.lineup
   if (!lineup.includes(captain)) return state
-  const battle = newBattle(data.stages[stage - 1], lineup, captain, data.expedition ? {} : state.equipment, data.officers,
+  const battle = newBattle(field, lineup, captain, data.expedition ? {} : state.equipment, data.officers,
     data.expedition ? {} : state.troopClasses, data.source === 'jo' ? progression.level : undefined,
     data.source === 'jo' ? state.loadouts ?? {} : undefined)
-  if (data.expedition) prepareExpedition(battle, data.stages[stage - 1], state)
+  if (data.expedition) prepareExpedition(battle, field, state, state.legacyExpeditionBattle)
   if (data.source === 'web' && battle.grid === 'hex') startInitiativeBattle(battle)
   return { ...state, stage, phase: 'battle', battle, clearResult: undefined }
 }
@@ -240,7 +249,7 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
         return deploy(state, 1, data)
       }
       if (state.phase !== 'camp') return state
-      return state.stage === STAGE_COUNT ? { ...state, phase: 'complete' } : deploy(state, state.stage + 1, data)
+      return state.stage === data.stages.length ? { ...state, phase: 'complete' } : deploy(state, state.stage + 1, data)
     case 'battle': {
       if (state.phase !== 'battle' || !state.battle) return state
       if (data.expedition && action.action.type === 'item') return state
@@ -266,10 +275,13 @@ export function campaignReducer(state: Campaign, action: Action, data: CampaignD
         const lost = losses - (state.troopLosses ?? 0)
         settled.troopLosses = losses - medicReturn(lost, state.research?.medic)
       }
-      const baseReward = data.stages[state.stage - 1].reward
+      const baseReward = currentCampaignStage(state, data).reward
       const reward = data.expedition ? expeditionReward(state.battle, baseReward) : baseReward
       settled.lastClearReward = reward
-      if (data.expedition && state.stage === STAGE_COUNT) {
+      if (data.expedition && state.legacyExpeditionBattle) {
+        delete settled.legacyExpeditionBattle
+        settled.stage = state.stage - 1
+      } else if (data.expedition && state.stage === data.stages.length) {
         return { ...settled, phase: 'complete', battle: null, gold: state.gold + reward }
       }
       return {
@@ -401,12 +413,32 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web', strict = fal
     const raw = localStorage.getItem(saveKeys[source])
     if (raw != null) {
       const save = JSON.parse(raw) as Campaign & { growth?: unknown; battle: (Battle & { experience?: unknown }) | null }
+      const legacyRoute = source === 'expedition' && save.expeditionRouteVersion === undefined
+      const stageLimit = source === 'expedition' && !legacyRoute ? expeditionCampaign.stages.length : STAGE_COUNT
       if (['draft', 'battle', 'camp', 'complete'].includes(save.phase)
-          && Number.isInteger(save.stage) && save.stage >= 1 && save.stage <= STAGE_COUNT
+          && Number.isInteger(save.stage) && save.stage >= 1 && save.stage <= stageLimit
           && Array.isArray(save.roster) && Array.isArray(save.lineup)
           && save.inventory && save.equipment && save.offers
           && (save.phase !== 'battle' || save.battle?.units)) {
         if (source === 'expedition') {
+          if (legacyRoute) {
+            const oldStage = save.stage
+            const retained = expeditionOriginalNumbers.indexOf(oldStage) + 1
+            const cleared = expeditionOriginalNumbers.filter(number => number <= oldStage).length
+            if (save.phase === 'complete' || (save.phase === 'camp' && cleared === expeditionCampaign.stages.length)) {
+              save.stage = expeditionCampaign.stages.length
+              save.phase = 'complete'
+              save.battle = null
+            } else if (save.phase === 'camp') {
+              save.stage = Math.max(1, cleared)
+            } else if (save.phase === 'battle' && !retained) {
+              save.stage = cleared + 1
+              save.legacyExpeditionBattle = oldStage
+            } else {
+              save.stage = save.phase === 'draft' ? 1 : retained
+            }
+            save.expeditionRouteVersion = 1
+          }
           Reflect.deleteProperty(save, 'spoilChoices')
           save.gold += removeRetiredStudies(save.research)
           removeRetiredStudies(save.battle?.research)
@@ -442,7 +474,7 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web', strict = fal
             }
           }
           if (save.battle) {
-            const stage = expeditionCampaign.stages[save.stage - 1]
+            const stage = currentCampaignStage(save, expeditionCampaign)
             const enemies = new Set(stage.enemies.map((_, index) => 'enemy-' + index))
             save.battle.units = save.battle.units.filter(unit => unit.side === 'enemy'
               ? enemies.has(unit.id) : unit.guest || save.lineup.includes(unit.id))
@@ -454,7 +486,7 @@ export function loadCampaign(source: keyof typeof saveKeys = 'web', strict = fal
             for (const unit of save.battle.units) delete unit.troopClass
           }
           delete save.troopClasses
-          if (save.battle) restoreExpeditionEnemies(save.battle, expeditionCampaign.stages[save.stage - 1])
+          if (save.battle) restoreExpeditionEnemies(save.battle, currentCampaignStage(save, expeditionCampaign))
           if (!save.troopAssignments) {
             save.troopAssignments = Object.fromEntries(save.roster.map(id => [id, legacy ? legacyDefault : DEFAULT_ASSIGNMENT]))
             save.inventory = { salve: 0, tonic: 0 }

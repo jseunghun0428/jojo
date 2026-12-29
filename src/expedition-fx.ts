@@ -4,6 +4,139 @@ import type { Point } from './data.ts'
 import { troopClassFor } from './unit-classes.ts'
 import type { BattleElement } from './war-arts.ts'
 
+export function paintChargedStrike(g: Phaser.GameObjects.Graphics, from: Point, to: Point, time: number, contact: number) {
+  const dx = to.x - from.x, dy = to.y - from.y
+  const length = Math.max(1, Math.hypot(dx, dy))
+  const x = dx / length, y = dy / length
+  const swing = Math.min(1, time / contact)
+  const fade = Math.max(0, 1 - Math.max(0, time - contact) / 80)
+  if (fade > 0) {
+    const distance = Math.min(length, 26) * swing
+    const cx = from.x + x * distance, cy = from.y + y * distance - 7
+    const tip = 8 + swing * 10
+    g.fillStyle(0xf5a63d, fade * .85).fillTriangle(cx - x * 14 + y * 8, cy - y * 14 - x * 8,
+      cx + x * tip - y * 11, cy + y * tip + x * 11, cx + x * 3 + y * 10, cy + y * 3 - x * 10)
+    g.lineStyle(3, 0xffefbb, fade).lineBetween(cx - x * 9 + y * 6, cy - y * 9 - x * 6,
+      cx + x * tip - y * 10, cy + y * tip + x * 10)
+  }
+  const burst = (time - contact) / 150
+  if (burst >= 0 && burst < 1) {
+    const alpha = 1 - burst
+    const cx = to.x, cy = to.y - 7
+    g.fillStyle(0xffeab7, alpha).fillCircle(cx, cy, 5 * alpha)
+    for (let i = 0; i < 8; i++) {
+      const angle = Math.atan2(y, x) + (i - 3.5) * .51
+      const spread = 4 + burst * (15 + i % 3 * 4)
+      const sx = Math.cos(angle), sy = Math.sin(angle)
+      g.lineStyle(i % 2 ? 1 : 2, i % 2 ? 0xfff0b1 : 0xff8739, alpha)
+        .lineBetween(cx + sx * spread, cy + sy * spread, cx + sx * (spread + 5 * alpha), cy + sy * (spread + 5 * alpha))
+    }
+  }
+}
+
+export function paintConfusion(g: Phaser.GameObjects.Graphics, x: number, y: number, progress: number) {
+  const opacity = Math.sin(Math.PI * progress)
+  const points = Array.from({ length: 28 }, (_, i) => {
+    const t = i / 27
+    const angle = t * Math.PI * 3.2 + progress * Math.PI * 2
+    const radius = 2 + t * (8 + progress * 5)
+    return { x: x + Math.cos(angle) * radius, y: y - 5 * progress + Math.sin(angle) * radius * .58 }
+  })
+  g.lineStyle(4, 0x291b37, opacity * .85).strokePoints(points)
+  g.lineStyle(2, 0xe3c4ff, opacity).strokePoints(points)
+}
+
+export function paintPin(g: Phaser.GameObjects.Graphics, x: number, y: number, progress: number) {
+  const opacity = Math.min(1, progress / .12, (1 - progress) / .36)
+  const travel = Math.min(1, progress / .4)
+  const tighten = 1 - (1 - travel) ** 2
+  for (const side of [-1, 1]) {
+    const stakeX = x + side * 24
+    const stakeY = y + 5
+    const endX = stakeX + side * (-2 - 18 * tighten)
+    const endY = stakeY - 6 * tighten
+    g.fillStyle(0x1e1c1a, opacity * .7).fillEllipse(stakeX, stakeY + 2, 10, 5)
+    g.lineStyle(5, 0x2c2620, opacity).lineBetween(stakeX, stakeY + 1, stakeX + side * 2, stakeY - 8)
+    g.lineStyle(2, 0xd8aa71, opacity).lineBetween(stakeX, stakeY, stakeX + side * 2, stakeY - 8)
+    const links = Math.ceil((2 + 18 * tighten) / 3.3)
+    for (let index = 0; index <= links; index++) {
+      const ratio = index / links
+      const linkX = stakeX + (endX - stakeX) * ratio
+      const linkY = stakeY + (endY - stakeY) * ratio + Math.sin(ratio * Math.PI) * (1 - tighten) * 4
+      const height = index % 2 === 0 ? 4 : 2.4
+      g.lineStyle(3, 0x27211d, opacity).strokeEllipse(linkX, linkY, 5.5, height)
+      g.lineStyle(1.2, 0xeac396, opacity).strokeEllipse(linkX, linkY, 5.5, height)
+    }
+    const spark = (progress - .36) / .24
+    if (spark > 0 && spark < 1) {
+      for (let i = 0; i < 3; i++) {
+        const dx = side * (2 + i * 3) * spark
+        const dy = -(10 - i * 3) * spark
+        g.lineStyle(1.4, 0xffdf95, 1 - spark)
+          .lineBetween(endX + dx, endY + dy, endX + dx + side * 2, endY + dy - 2)
+      }
+    }
+  }
+}
+
+export function paintSilence(g: Phaser.GameObjects.Graphics, x: number, y: number, progress: number) {
+  const opacity = Math.min(1, progress / .12, (1 - progress) / .26)
+  const opening = Math.min(1, progress / .2)
+  const closing = Math.min(1, Math.max(0, (progress - .27) / .29))
+  const halfWidth = 4 + 11 * (1 - (1 - opening) ** 2) * (1 - closing ** 2)
+  const centerY = y + 5 * (1 - opening)
+  g.fillStyle(0x39271e, opacity).fillRoundedRect(x - halfWidth - 2, centerY - 10, halfWidth * 2 + 4, 20, 3)
+  g.fillStyle(0xdeb178, opacity).fillRect(x - halfWidth, centerY - 8, halfWidth * 2, 16)
+  g.fillStyle(0xf7d99a, opacity).fillRect(x - halfWidth, centerY - 7, halfWidth * 2, 3)
+  for (const side of [-1, 1]) {
+    const rodX = x + side * halfWidth
+    g.fillStyle(0x795039, opacity).fillRoundedRect(rodX - 2, centerY - 11, 4, 22, 2)
+    g.fillStyle(0xf2c36e, opacity).fillCircle(rodX, centerY - 10, 2).fillCircle(rodX, centerY + 10, 2)
+  }
+  const stamping = Math.max(0, (progress - .42) / .14)
+  if (stamping > 0) {
+    const stampY = centerY - 12 * (1 - Math.min(1, stamping)) ** 2
+    const stampAlpha = opacity * Math.min(1, stamping * 2)
+    g.fillStyle(0x52251d, stampAlpha).fillRoundedRect(x - 5, stampY - 5, 10, 10, 2)
+    g.fillStyle(0xce4536, stampAlpha).fillRoundedRect(x - 4, stampY - 4, 8, 8, 1)
+    g.lineStyle(1.2, 0xffbd77, stampAlpha).strokePoints([
+      { x, y: stampY - 2.5 }, { x: x + 2.5, y: stampY }, { x, y: stampY + 2.5 }, { x: x - 2.5, y: stampY },
+    ], true)
+  }
+  const pulse = (progress - .56) / .19
+  if (pulse > 0 && pulse < 1) {
+    for (const side of [-1, 1]) {
+      const reach = 10 + 5 * pulse
+      g.lineStyle(1.4, 0xffc67d, 1 - pulse)
+        .lineBetween(x + side * reach, centerY - 2, x + side * (reach + 4), centerY - 4)
+        .lineBetween(x + side * reach, centerY + 3, x + side * (reach + 4), centerY + 5)
+    }
+  }
+}
+
+export function paintFlameCell(g: Phaser.GameObjects.Graphics, x: number, y: number, progress: number) {
+  const opacity = Math.min(1, progress * 12, (1 - progress) * 3)
+  const rise = 1 - (1 - Math.min(1, progress / .42)) ** 2
+  g.fillStyle(0x941f15, opacity * .65).fillEllipse(x, y + 12, 41, 19)
+  for (let index = -2; index <= 2; index++) {
+    const root = x + index * 7
+    const base = y + 12 - Math.abs(index)
+    const height = (37 - Math.abs(index) * 6) * rise
+    const sway = Math.sin(progress * 14 + index * 2) * 4
+    g.fillStyle(0xe94d20, opacity).fillPoints([
+      { x: root - 8, y: base }, { x: root - 6, y: base - height * .48 },
+      { x: root + sway, y: base - height }, { x: root + 6, y: base - height * .34 },
+      { x: root + 8, y: base },
+    ], true)
+    g.fillStyle(index % 2 ? 0xffab36 : 0xffce61, opacity).fillTriangle(
+      root - 4, base, root + sway * .6, base - height * .63, root + 4, base,
+    )
+    g.fillStyle(0xffe08a, opacity * (1 - progress)).fillCircle(
+      root + sway * 1.1, base - height * .75 - progress * 6, 1.25,
+    )
+  }
+}
+
 export function paintElementBurst(g: Phaser.GameObjects.Graphics, element: BattleElement, x: number, y: number, progress: number) {
   const colors = { fire: 0xffbd54, earth: 0xa88462, water: 0xb2eeff }
   const fade = Math.sin(progress * Math.PI)

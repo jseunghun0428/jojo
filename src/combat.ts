@@ -35,8 +35,13 @@ export type BattleHit = {
   damage: number; remainingHP: number; blocked: boolean
   element?: BattleElement; burningTile?: Point
 }
-export type BattleImpact = BattleHit & { facing: Facing }
-export type BattleEvent = { move: UnitMovement } | { impact: BattleImpact; additionalImpacts?: BattleHit[] } | { turn: 'enemy' }
+export type BattleImpact = BattleHit & { facing: Facing; artId?: string }
+export type BattleEvent = { move: UnitMovement } | {
+  impact: BattleImpact
+  additionalImpacts?: BattleHit[]
+  flameCells?: { point: Point; target?: string }[]
+}
+  | { confusion: string[] } | { pin: string[] } | { silence: string[] } | { turn: 'enemy' }
 
 export type Unit = Point & Stats & {
   stats?: SevenStats
@@ -874,6 +879,7 @@ function useWarArt(battle: Battle, unit: Unit, target: Unit, id: WarArtId, roll:
 
 function followPath(battle: Battle, unit: Unit, path: Point[]) {
   const start = { x: unit.x, y: unit.y }
+  const eventIndex = battle.events!.length
   if (unit.seven) {
     path = walkSeven(battle, unit, path)
     unit.seven.moved += path.length
@@ -884,7 +890,7 @@ function followPath(battle: Battle, unit: Unit, path: Point[]) {
   unit.x = end.x
   unit.y = end.y
   if (battle.deployments) unit.afloat = isWater(battle, end)
-  battle.events!.push({ move: { unit: unit.id, path: [start, ...path] } })
+  battle.events!.splice(eventIndex, 0, { move: { unit: unit.id, path: [start, ...path] } })
 }
 
 function automatedTurn(battle: Battle, units: Unit[], roll: () => number) {

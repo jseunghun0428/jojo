@@ -13,14 +13,14 @@ import type { CampaignData, JoProfile } from './jo-game.ts'
 import { createWebHexCampaign } from './hex-stages.ts'
 import { expeditionTroopClasses, expeditionTroopFor, roles, troopClasses, troopClassFor, troopSpecialtyNames } from './unit-classes.ts'
 import type { Role, TroopClass } from './unit-classes.ts'
-import { campaignReducer, createCampaign, draftCost, expeditionReward, initialProgression, loadCampaign, requiredShipIds, saveCampaign, settleClear } from './campaign.ts'
+import { campaignReducer, createCampaign, currentCampaignStage, draftCost, expeditionReward, initialProgression, loadCampaign, requiredShipIds, saveCampaign, settleClear } from './campaign.ts'
 import type { Action, Campaign } from './campaign.ts'
 import { attackCells, attributesOf, battleAttributes, canAttack, controlStatus, deploymentPreviews, extinguishCells, extinguishChance, forecastExchange, initiativeQueue, isBurning, key, movementCost, movementLimit, movementPath, movesFor, physicalStats, playBattle, strategyPreviews, terrainAt, troopArtPreviews, unitAt, warArtArea, warArtCells, warArtEffect, warArtsFor } from './combat.ts'
 import type { Battle, BattleAction, Unit } from './combat.ts'
 import { startTrial, trialSetup } from './trial-battle.ts'
 import type { TrialSetup } from './trial-battle.ts'
 import type { Stage } from './data.ts'
-import { DRAFT_LIMIT, FIELD_LIMIT, STAGE_COUNT, TROOP_SCALE, items, officerById, stageImage, starterIds, statLabels, terrains, treasureById } from './data.ts'
+import { DRAFT_LIMIT, FIELD_LIMIT, TROOP_SCALE, items, officerById, stageImage, starterIds, statLabels, terrains, treasureById } from './data.ts'
 import { campaignWithStages, loadStageCatalog, loadStageSources } from './stage-library.ts'
 import type { StageEntry } from './stage-library.ts'
 import type { ItemId, Point } from './data.ts'
@@ -327,7 +327,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
     }, 250 / speed)
     return () => window.clearTimeout(timer)
   }, [speed, paused, autoBattle, automated, animating, dispatch, resolved])
-  const stage = trialStage ?? data.stages[state.stage - 1]
+  const stage = trialStage ?? currentCampaignStage(state, data)
   const stageName = battle.stageName ?? (data.source === 'web' && battle.grid !== 'hex' && stage.grid === 'hex'
     ? webCampaign.stages[state.stage - 1].name : stage.name)
   const original = data.originals?.[state.stage - 1] ?? stage
@@ -542,7 +542,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
     <header className="battle-titlebar">
       <span className="battle-window-icon" aria-hidden="true">{data.expedition ? '七' : '鐵'}</span>
       <h1>{stageName}</h1>
-      <span className="battle-stage">{trialStage ? `시험 전투 · ${battle.grid === 'hex' ? '육각판' : '사각판'}` : `전장 ${stageNumber(state.stage)} / ${STAGE_COUNT}`}</span>
+      <span className="battle-stage">{trialStage ? `시험 전투 · ${battle.grid === 'hex' ? '육각판' : '사각판'}` : state.legacyExpeditionBattle ? '이전 원정 전투' : `전장 ${stageNumber(state.stage)} / ${data.stages.length}`}</span>
       {danger && <b className="danger">총대장 위기</b>}
       <div className="battle-tools">
         <button className="classic-button" title="전투 연출 속도" onClick={() => setSpeed(speed % 3 + 1)}>×{speed}</button>
@@ -601,7 +601,7 @@ function BattleScreen({ state, dispatch, data, trialStage }: ScreenProps & { tri
           {trialStage
             ? <button className="classic-button" onClick={() => { choose(''); dispatch({ type: 'retry' }) }}>시험 전투 다시 시작</button>
             : battle.result === 'win'
-            ? <button className="classic-button" onClick={() => dispatch({ type: 'collect', rolls: Array.from({ length: 10 }, () => Math.random()) })}>{data.expedition ? state.stage === STAGE_COUNT ? '원정 완료' : '군자금 받고 야영지로' : '보상 받고 상점으로'}</button>
+            ? <button className="classic-button" onClick={() => dispatch({ type: 'collect', rolls: Array.from({ length: 10 }, () => Math.random()) })}>{data.expedition ? !state.legacyExpeditionBattle && state.stage === data.stages.length ? '원정 완료' : '군자금 받고 야영지로' : '보상 받고 상점으로'}</button>
             : <button className="classic-button" onClick={() => { choose(''); dispatch({ type: 'retry' }) }}>같은 전장 재도전</button>}
         </div>
       </div>}
@@ -762,14 +762,14 @@ function Camp({ state, dispatch, data }: ScreenProps) {
     ? sevenFilterFor(officerById[id].name) : troopClassFor(officerById[id].role, data.officers[id]?.classId)) === troopFilter
   const [tab, setTab] = useState<'shop' | 'lineup' | 'research' | 'troops'>(data.expedition ? 'lineup' : 'shop')
   const firstBattle = state.phase === 'draft'
-  const atEnd = !firstBattle && state.stage === STAGE_COUNT
+  const atEnd = !firstBattle && state.stage === data.stages.length
   const nextStage = data.stages[firstBattle ? 0 : state.stage]
   const { level, xp } = state.progression ?? initialProgression
   const needsShips = nextStage ? requiredShipIds(state, nextStage, data) : []
   const troops = data.expedition ? troopBudget(state) : null
   return <div className="panel camp-panel">
     <div className="panel-heading camp-heading">
-      <div>{!firstBattle && <span className="eyebrow">전장 {stageNumber(state.stage)} 승리{data.expedition && ` · 군자금 +${state.lastClearReward ?? data.stages[state.stage - 1].reward} G`}</span>}<h2>야영지</h2>
+      <div>{!firstBattle && <span className="eyebrow">전장 {stageNumber(state.stage)} 승리{data.expedition && state.lastClearReward != null && ` · 군자금 +${state.lastClearReward} G`}</span>}<h2>야영지</h2>
         <p>{atEnd ? '원정을 마쳤습니다.' : `${firstBattle ? '첫 전장' : '다음 전장'} · ${stageNumber(nextStage.number)} ${nextStage.name}`}</p>
         {data.source === 'jo' && <p>통합 Lv.{level} · {xp} / {level * 100} XP</p>}
         {needsShips.length > 0 && <p role="status">수상 출전 위치에 함선 필요 · {needsShips.map((id) => officerById[id].name).join('·')}</p>}
@@ -1009,7 +1009,7 @@ function CampaignScreen({ data, web, jo, entries, switchCampaign, toggleExpediti
       {state.phase === 'complete' && <section className="panel complete">
         <span className="seal" aria-hidden="true">勝</span>
         <h2>{data.expedition ? '오장원 돌파 · 칠령전기 원정 완료' : data.source === 'jo' ? '신조조전 원정 완료' : '철령 관문 돌파'}</h2>
-        <p>{STAGE_COUNT}개 전장을 모두 클리어했습니다.</p>
+        <p>{data.stages.length}개 전장을 모두 클리어했습니다.</p>
         <p>보유 장수 {state.roster.length}명 · {!data.expedition && `보물 ${state.treasures.length}개 · `}{state.gold} G</p>
       </section>}
     </main>
